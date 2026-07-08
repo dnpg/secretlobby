@@ -735,6 +735,89 @@ model SystemSettings {
 }
 
 // ============================================================================
+// INTEGRATIONS (Third-party providers: payment gateways, CRMs, etc.)
+// ============================================================================
+
+// A single installed/available third-party integration (e.g. Stripe, PayPal).
+// Sensitive credentials (API secret keys, webhook signing secrets) are NEVER
+// stored in plaintext: the `credentials` column holds an AES-256-GCM encrypted
+// JSON blob (see apps/super-admin/app/models/integrations/integration.server.ts).
+// Non-sensitive, publicly-exposable values (publishable keys, mode flags) live
+// in the plaintext `config` JSON so the UI can read them without decryption.
+model Integration {
+  id          String  @id @default(cuid())
+  handle      String  @unique // Stable machine key, e.g. "stripe"
+  name        String // Display name, e.g. "Stripe"
+  provider    String // Provider family, e.g. "stripe"
+
+  // Lifecycle: pending_setup -> active -> error / disconnected
+  status      String  @default("pending_setup")
+  enabled     Boolean @default(false)
+
+  // Non-sensitive settings (publishableKey, mode, accountId, ...)
+  config      Json    @default("{}")
+  // AES-256-GCM encrypted JSON of all secret credentials. Null until configured.
+  credentials String?
+
+  // Last connection/sync verification result
+  lastSyncAt     DateTime?
+  lastSyncStatus String? // "success" | "error"
+  lastSyncError  String?
+
+  installedAt DateTime?
+  installedBy String? // User.id of the staff member who installed it (no FK)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  logs     IntegrationLog[]
+  entities IntegrationEntity[]
+
+  @@index([provider])
+}
+
+// Append-only audit trail of every action taken against an integration
+// (install, config update, connection test, sync, ...).
+model IntegrationLog {
+  id               String   @id @default(cuid())
+  integrationId    String
+  action           String // e.g. "installed", "config_updated", "verify", "sync"
+  status           String // "success" | "error"
+  details          Json?
+  recordsProcessed Int?
+  errorMessage     String?
+  performedBy      String? // User.id (no FK)
+  createdAt        DateTime @default(now())
+
+  integration Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+
+  @@index([integrationId])
+  @@index([createdAt])
+}
+
+// Maps an internal record to its counterpart in the external provider
+// (e.g. a local Account <-> a Stripe customer id). Generic so any provider
+// can reuse it.
+model IntegrationEntity {
+  id            String   @id @default(cuid())
+  integrationId String
+  entityType    String // e.g. "customer", "subscription"
+  internalId    String // Local record id (cuid)
+  externalId    String // Provider-side id
+  externalUrl   String?
+  metadata      Json     @default("{}")
+  linkedBy      String? // User.id (no FK)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  integration Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+
+  @@unique([integrationId, entityType, internalId])
+  @@index([integrationId, externalId])
+  @@index([entityType, internalId])
+}
+
+// ============================================================================
 // SUBSCRIPTION PLAN (Configurable subscription plans)
 // ============================================================================
 

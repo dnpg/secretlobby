@@ -27,6 +27,9 @@ export type {
   Feedback,
   FeedbackAttachment,
   AnalyticsEvent,
+  Integration,
+  IntegrationLog,
+  IntegrationEntity,
 } from "./generated/client/client.js";
 
 // Re-export enums

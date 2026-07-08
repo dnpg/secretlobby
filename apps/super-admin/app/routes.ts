@@ -37,6 +37,8 @@ export default [
       route("elements/:key", "routes/_layout.emails.elements.$key.tsx"),
     ]),
     route("plans", "routes/_layout.plans.tsx"),
+    route("integrations", "routes/_layout.integrations.tsx"),
+    route("integrations/stripe", "routes/_layout.integrations.stripe.tsx"),
     route("staff", "routes/_layout.staff.tsx", [
       index("routes/_layout.staff._index.tsx"),
       route("search-users", "routes/_layout.staff.search-users.tsx"),
