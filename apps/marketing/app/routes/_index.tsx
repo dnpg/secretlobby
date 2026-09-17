@@ -470,8 +470,9 @@ function LogoDistortionBackground() {
     const instExt = gl.getExtension("ANGLE_instanced_arrays");
 
     // Logo state - stored in typed arrays for GPU upload
-    // TWEAK: Number of logos (instanced rendering handles 1000+ easily)
-    const NUM_LOGOS = 1000;
+    // TWEAK: Number of logos (instanced rendering handles 1000+ easily, but
+    // past ~500 the field reads as texture rather than as individual marks)
+    const NUM_LOGOS = 480;
     const logoData = new Float32Array(NUM_LOGOS * 6); // x, y, size, rotation, depth, alpha
     const logoVelocity = new Float32Array(NUM_LOGOS * 3); // vx, vy, angularVel
     const logoMass = new Float32Array(NUM_LOGOS);
@@ -508,6 +509,20 @@ function LogoDistortionBackground() {
     logoData.set(sortedData);
     logoVelocity.set(sortedVel);
     logoMass.set(sortedMass);
+
+    // Ambient drift so the field is alive before anyone touches it. Per-logo
+    // and depth-scaled (near logos move more) so it reads as parallax rather
+    // than a scrolling texture. Kept separate from logoVelocity, which the
+    // drag in updatePhysics would otherwise damp to zero.
+    const logoDrift = new Float32Array(NUM_LOGOS * 3); // dx, dy, dRotation per frame
+    for (let i = 0; i < NUM_LOGOS; i++) {
+      const depth = logoData[i * 6 + 4];
+      const angle = Math.random() * Math.PI * 2;
+      const speed = (0.00003 + Math.random() * 0.00005) * depth;
+      logoDrift[i * 3] = Math.cos(angle) * speed;
+      logoDrift[i * 3 + 1] = Math.sin(angle) * speed - 0.00002 * depth; // slight upward bias
+      logoDrift[i * 3 + 2] = (Math.random() - 0.5) * 0.002 * depth;
+    }
 
     // Mouse tracking - balanced for performance and smoothness
     let lastTrailTime = 0;
@@ -841,16 +856,31 @@ function LogoDistortionBackground() {
     const water_u_trail = gl.getUniformLocation(waterProgram, "u_trail");
     const water_u_trailCount = gl.getUniformLocation(waterProgram, "u_trailCount");
 
-    // Load logo texture
+    // Load logo texture.
+    // Chrome refuses to upload an SVG <img> that has no intrinsic width/height
+    // (GL_INVALID_VALUE), which leaves the texture incomplete and every quad
+    // samples opaque black — the "field of dark squares" bug. Rasterize through
+    // a 2D canvas at a power-of-two size instead; that also lets us build
+    // mipmaps so the small, distant logos stay crisp on 2x displays.
+    const LOGO_TEX_SIZE = 512;
     const logoTex = gl.createTexture();
+    let logoReady = false;
     const logoImg = new Image();
     logoImg.onload = () => {
+      const raster = document.createElement("canvas");
+      raster.width = raster.height = LOGO_TEX_SIZE;
+      const ctx2d = raster.getContext("2d");
+      if (!ctx2d) return;
+      ctx2d.drawImage(logoImg, 0, 0, LOGO_TEX_SIZE, LOGO_TEX_SIZE);
+
       gl.bindTexture(gl.TEXTURE_2D, logoTex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, logoImg);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, raster);
+      gl.generateMipmap(gl.TEXTURE_2D);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      logoReady = true;
     };
     logoImg.src = "/secret-lobby-logo.svg";
 
@@ -943,6 +973,16 @@ function LogoDistortionBackground() {
           av = 0;
         }
 
+        // Ambient drift + wrap, so the field never thins out at an edge.
+        x += logoDrift[vidx];
+        y += logoDrift[vidx + 1];
+        logoData[idx + 3] += logoDrift[vidx + 2];
+        const WRAP_MARGIN = 0.06;
+        if (x < -WRAP_MARGIN) x += 1 + WRAP_MARGIN * 2;
+        else if (x > 1 + WRAP_MARGIN) x -= 1 + WRAP_MARGIN * 2;
+        if (y < -WRAP_MARGIN) y += 1 + WRAP_MARGIN * 2;
+        else if (y > 1 + WRAP_MARGIN) y -= 1 + WRAP_MARGIN * 2;
+
         logoData[idx] = x;
         logoData[idx + 1] = y;
         logoVelocity[vidx] = vx;
@@ -994,7 +1034,7 @@ function LogoDistortionBackground() {
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
-      if (logoImg.complete) {
+      if (logoReady) {
         gl.useProgram(logoProgram);
         gl.uniform2f(logo_u_res, w, h);
         gl.uniform1f(logo_u_time, time);
@@ -1266,46 +1306,46 @@ export default function MarketingHome() {
       </header>
 
       {/* Hero Section */}
-      <section className="pt-28 pb-20 px-4 relative overflow-hidden">
+      <section className="relative overflow-hidden min-h-[88vh] flex items-center pt-28 pb-16 px-4">
         {/* Logo Distortion Shader Background */}
         <LogoDistortionBackground />
-        <div className="container mx-auto text-center max-w-4xl relative z-10 pointer-events-none">
-          {/* Logo - hidden since it's in the shader background */}
-          <div className="mb-8 flex justify-center invisible">
-            <img src="/secret-lobby-logo.svg" alt="Secret Lobby" className="w-24 h-24" />
-          </div>
+        {/* Legibility fade over the text column; pointer-events-none keeps
+            the ripple interaction alive underneath it. */}
+        <div className="absolute inset-0 bg-gradient-to-r from-[#0a0a0a]/90 via-[#0a0a0a]/45 to-transparent pointer-events-none" aria-hidden="true" />
 
-          {/* Headline */}
-          <h1 className="text-4xl md:text-6xl font-bold mb-6 leading-tight">
-            {t.hero.headline1}
-            <br />
-            <span className="text-[#ed1b2f]">{t.hero.headline2}</span>
-            <br />
-            {t.hero.headline3}
-          </h1>
+        <div className="container mx-auto max-w-6xl relative z-10 pointer-events-none">
+          <div className="max-w-3xl">
+            <h1 className="text-5xl md:text-7xl font-bold leading-[1.02] tracking-tight mb-7" style={{ textWrapStyle: "balance" } as React.CSSProperties}>
+              {/* Each phrase stays intact across line breaks */}
+              <span className="whitespace-nowrap">{t.hero.headline1}</span>{" "}
+              <span className="whitespace-nowrap">{t.hero.headline2}</span>{" "}
+              <span className="whitespace-nowrap">{t.hero.headline3}</span>
+            </h1>
 
-          {/* Subtitle */}
-          <p className="text-gray-400 text-lg md:text-xl mb-10 max-w-2xl mx-auto" style={{ textWrapStyle: "balance" } as React.CSSProperties}>
-            {t.hero.subtitle}
-          </p>
+            <p className="text-gray-300/90 text-lg md:text-xl leading-relaxed max-w-xl mb-9">
+              {t.hero.subtitle}
+            </p>
 
-          {/* CTA Buttons */}
-          <div className="flex flex-col sm:flex-row gap-4 justify-center mb-16 pointer-events-auto">
-            <button
-              onClick={() => setShowModal(true)}
-              className="bg-[#ed1b2f] hover:bg-[#d4192a] text-white px-8 py-3 rounded-lg font-semibold transition flex items-center justify-center gap-2"
-            >
-              {t.hero.cta}
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-              </svg>
-            </button>
+            <div className="flex flex-wrap items-center gap-x-7 gap-y-3 pointer-events-auto">
+              <button
+                onClick={() => setShowModal(true)}
+                className="bg-[#ed1b2f] hover:bg-[#d4192a] text-white px-7 py-3 rounded-lg font-semibold transition cursor-pointer"
+              >
+                {t.hero.cta}
+              </button>
+              <a
+                href={`${consoleUrl}/login`}
+                className="text-sm text-gray-300 hover:text-white transition cursor-pointer"
+              >
+                {t.nav.signIn} &rarr;
+              </a>
 {/* Demo button - commented out for beta launch
-            <button className="border border-gray-600 hover:border-gray-500 text-white px-8 py-3 rounded-lg font-semibold transition flex items-center justify-center gap-2">
-              <PlayIcon className="w-4 h-4" />
-              {t.hero.demo}
-            </button>
+              <button className="border border-gray-600 hover:border-gray-500 text-white px-8 py-3 rounded-lg font-semibold transition flex items-center justify-center gap-2 cursor-pointer">
+                <PlayIcon className="w-4 h-4" />
+                {t.hero.demo}
+              </button>
 */}
+            </div>
           </div>
         </div>
       </section>
