@@ -35,6 +35,7 @@ export default [
       route(":userId", "routes/_layout.users.$userId.tsx"),
     ]),
     route("domains", "routes/_layout.domains.tsx"),
+    route("maintenance", "routes/_layout.maintenance.tsx"),
     route("interested", "routes/_layout.interested.tsx"),
     route("invitations", "routes/_layout.invitations.tsx"),
     route("emails", "routes/_layout.emails.tsx", [

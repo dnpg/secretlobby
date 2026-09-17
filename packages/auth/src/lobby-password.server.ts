@@ -8,10 +8,9 @@
 // Stored format:  enc:v1:<keyId>:<base64(iv || ciphertext || authTag)>
 //
 //   - `enc:v1:` prefix marks an encrypted value so legacy plaintext rows
-//     pass through `decryptLobbyPassword` unchanged until the migration
-//     script (packages/db/prisma/scripts/encrypt-lobby-passwords.ts) is
-//     run. The prefix also leaves room to introduce v2 (e.g. envelope
-//     encryption with KMS) later.
+//     pass through `decryptLobbyPassword` unchanged until the backfill in
+//     super-admin (/maintenance) is run. The prefix also leaves room to
+//     introduce v2 (e.g. envelope encryption with KMS) later.
 //   - `<keyId>` identifies which env var supplied the key used to
 //     encrypt this row. Embedding it lets us support multiple live keys
 //     during rotation: writers use the active key, readers look up
@@ -30,11 +29,13 @@
 //
 //   1. Add LOBBY_PASSWORD_KEY_<new-id> alongside the existing key vars.
 //   2. Flip LOBBY_PASSWORD_ACTIVE_KEY_ID to the new id. Deploy.
-//   3. Run packages/db/prisma/scripts/encrypt-lobby-passwords.ts — it
-//      walks rows encrypted under the old key, decrypts them with that
-//      key (still in env), and rewrites under the active key.
-//   4. Once the script reports nothing left to rotate, remove the old
-//      LOBBY_PASSWORD_KEY_<old-id> from env on the next deploy.
+//   3. In super-admin, open /maintenance and run "Lobby password
+//      encryption" until it reports 0 remaining. It walks rows encrypted
+//      under the old key, decrypts them with that key (still in env), and
+//      rewrites under the active key, one batch per click.
+//   4. Only once it reports nothing left may the old
+//      LOBBY_PASSWORD_KEY_<old-id> be removed from env — pulling it early
+//      makes the not-yet-rotated lobbies permanently unreadable.
 //
 // Threat covered:
 //   - DB-only leak: ciphertext without the env keys is unreadable.
