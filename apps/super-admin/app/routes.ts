@@ -17,11 +17,17 @@ export default [
       "routes/_layout.analytics.lobby.$lobbyId.tsx",
     ),
     route("accounts", "routes/_layout.accounts.tsx"),
+    route("lobbies", "routes/_layout.lobbies.tsx"),
     // Account detail routes with nested layout
     route("accounts/:accountId", "routes/_layout.accounts.$accountId.tsx", [
       index("routes/_layout.accounts.$accountId._index.tsx"),
       route("lobbies", "routes/_layout.accounts.$accountId.lobbies.tsx"),
+      route(
+        "lobbies/:lobbyId",
+        "routes/_layout.accounts.$accountId.lobbies.$lobbyId.tsx",
+      ),
       route("users", "routes/_layout.accounts.$accountId.users.tsx"),
+      route("visitors", "routes/_layout.accounts.$accountId.visitors.tsx"),
     ]),
     route("users", "routes/_layout.users.tsx", [
       index("routes/_layout.users._index.tsx"),

@@ -76,6 +76,12 @@ enum InvitationStatus {
   REVOKED   // Admin revoked
 }
 
+enum AdminNotificationType {
+  FEEDBACK_RECEIVED
+  INVITATION_REQUESTED
+  INVITATION_ACCEPTED
+}
+
 enum FeedbackType {
   BUG_REPORT
   FEATURE_REQUEST
@@ -98,6 +104,7 @@ enum StaffRole {
 /// (identityEmail / identityGoogle / passwordRequired) on the Lobby row.
 enum LobbyAccessPolicy {
   PUBLIC           // Anyone (subject to optional password gate)
+  EMAIL_REQUIRED   // Must provide email (+ optional password gate)
   INVITE_ONLY      // Only emails on the LobbyUser invite list
   DOMAIN_ALLOWLIST // Only emails whose domain matches Lobby.allowedDomains
 }
@@ -139,6 +146,7 @@ model Account {
   paymentHistory PaymentHistory[]
   feedback       Feedback[]
   swatches       Swatch[]
+  teamRoles      TeamRole[]
   defaultLobbyId String? // Reference to the default lobby
 
   @@index([slug])
@@ -204,6 +212,8 @@ model User {
   staff             Staff?
   feedback          Feedback[]
   invitedLobbyUsers LobbyUser[]   @relation("LobbyUserInvitedBy")
+  teamMemberships   LobbyTeamMember[]
+  addedTeamMembers  LobbyTeamMember[] @relation("TeamMemberAddedBy")
 
   @@index([email])
 }
@@ -287,13 +297,18 @@ model Lobby {
 
   // Basic info
   name        String // Internal name
-  slug        String // URL path: {account-slug}.secretlobby.co/{lobby-slug}
+  slug        String @unique // Subdomain handle: {slug}.secretlobby.co
   title       String? // Public title
   description String? // Public description
+
+  // SEO
+  seoTitle       String? // Browser tab / search-engine title
+  seoDescription String? // Search-engine snippet
 
   // Status
   isPublished Boolean @default(false)
   isDefault   Boolean @default(false) // Is this the account's default lobby?
+  isStarred   Boolean @default(false)
 
   // Access control
   //
@@ -339,6 +354,7 @@ model Lobby {
   tracks              Track[]
   playlists           Playlist[]
   lobbyUsers          LobbyUser[]
+  teamMembers         LobbyTeamMember[]
   rateLimitViolations RateLimitViolation[] @relation("LobbyViolations")
   backgroundMedia     Media?               @relation("LobbyBackground", fields: [backgroundMediaId], references: [id], onDelete: SetNull)
   backgroundMediaDark Media?               @relation("LobbyBackgroundDark", fields: [backgroundMediaDarkId], references: [id], onDelete: SetNull)
@@ -347,9 +363,7 @@ model Lobby {
   profileMedia        Media?               @relation("LobbyProfile", fields: [profileMediaId], references: [id], onDelete: SetNull)
   profileMediaDark    Media?               @relation("LobbyProfileDark", fields: [profileMediaDarkId], references: [id], onDelete: SetNull)
 
-  @@unique([accountId, slug])
   @@index([accountId])
-  @@index([slug])
 }
 
 // ============================================================================
@@ -1075,6 +1089,57 @@ model FeedbackAttachment {
 }
 
 // ============================================================================
+// TEAM ROLE (Lobby-level permission roles, scoped to an account)
+// ============================================================================
+
+model TeamRole {
+  id        String   @id @default(cuid())
+  accountId String
+  name      String
+
+  canViewLobby     Boolean @default(true)
+  canEditDesign    Boolean @default(false)
+  canEditSettings  Boolean @default(false)
+  canManageTeam    Boolean @default(false)
+  canManageContent Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  account Account           @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  members LobbyTeamMember[]
+
+  @@unique([accountId, name])
+  @@index([accountId])
+}
+
+// ============================================================================
+// LOBBY TEAM MEMBER (Per-lobby team membership with role)
+// ============================================================================
+
+model LobbyTeamMember {
+  id        String @id @default(cuid())
+  lobbyId   String
+  userId    String
+  roleId    String
+
+  addedById String?
+  addedAt   DateTime @default(now())
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  lobby   Lobby    @relation(fields: [lobbyId], references: [id], onDelete: Cascade)
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role    TeamRole @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  addedBy User?    @relation("TeamMemberAddedBy", fields: [addedById], references: [id], onDelete: SetNull)
+
+  @@unique([lobbyId, userId])
+  @@index([lobbyId])
+  @@index([userId])
+}
+
+// ============================================================================
 // ANALYTICS EVENT (First-party lobby event ingest)
 // ============================================================================
 // Stores raw events emitted by the lobby template's trackEvent helper.
@@ -1149,4 +1214,20 @@ model AnalyticsEvent {
   // lobby-users admin route). Composite with eventType keeps that
   // filtered count seek-friendly.
   @@index([lobbyUserId, eventType])
+}
+
+// ============================================================================
+// ADMIN NOTIFICATION (Super-admin notification inbox)
+// ============================================================================
+
+model AdminNotification {
+  id        String                @id @default(cuid())
+  type      AdminNotificationType
+  title     String
+  message   String
+  data      Json                  @default("{}")
+  isRead    Boolean               @default(false)
+  createdAt DateTime              @default(now())
+
+  @@index([isRead, createdAt])
 }

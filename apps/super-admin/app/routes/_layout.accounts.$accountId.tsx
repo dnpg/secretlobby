@@ -26,6 +26,7 @@ const navItems = [
   { to: ".", label: "Details", end: true },
   { to: "lobbies", label: "Lobbies" },
   { to: "users", label: "Users" },
+  { to: "visitors", label: "Visitors" },
 ];
 
 export default function AccountLayout() {

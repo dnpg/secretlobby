@@ -40,7 +40,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
 }
 
 export async function action({ request, params }: Route.ActionArgs) {
-  const { prisma } = await import("@secretlobby/db");
+  const { prisma, createAdminNotification } = await import("@secretlobby/db");
   const { checkRateLimit, RATE_LIMIT_CONFIGS, getClientIp } = await import("@secretlobby/auth/rate-limit");
   const { getTranslations } = await import("~/i18n");
 
@@ -80,13 +80,20 @@ export async function action({ request, params }: Route.ActionArgs) {
     }
 
     // Create new interested person
-    await prisma.interestedPerson.create({
+    const person = await prisma.interestedPerson.create({
       data: {
         email: email.toLowerCase(),
         source: typeof source === "string" ? source : "marketing-hero",
         ipAddress: getClientIp(request),
         userAgent: request.headers.get("user-agent") || undefined,
       },
+    });
+
+    await createAdminNotification({
+      type: "INVITATION_REQUESTED",
+      title: "New beta signup",
+      message: person.email,
+      data: { interestedPersonId: person.id, source: person.source },
     });
 
     return { success: true, message: t.modal.success };

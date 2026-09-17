@@ -1,5 +1,10 @@
 @import "tailwindcss";
 @source "../../../packages/ui/src/**/*.{ts,tsx}";
+/* Also scan @secretlobby/data-table — DataTable and its toolbar/pagination
+   carry their own utility classes and Tailwind's scanner does not follow
+   imports into workspace packages. This @source MUST exist in every app
+   that renders a DataTable. */
+@source "../../../packages/data-table/src/**/*.{ts,tsx}";
 /* Also scan @secretlobby/lobby-template — every per-block *View, SectionView,
    ColumnView, PlayerView etc. lives here, and Tailwind needs to see those
    files to emit the classes used inside them. Same @source MUST exist in

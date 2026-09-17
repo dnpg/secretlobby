@@ -1,7 +1,7 @@
 import { Link, useFetcher, redirect } from "react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { getSession } from "@secretlobby/auth";
+import { getSession, requireUserAuth, isAdmin } from "@secretlobby/auth";
 import type { Route } from "./+types/_layout.integrations.stripe";
 import {
   getIntegration,
@@ -43,7 +43,27 @@ function readConfig(raw: unknown): StripeConfig {
   return config;
 }
 
+// React Router does not run the parent `_layout` loader for a child route's
+// action request, so this route — which holds live payment credentials —
+// authorizes every request itself instead of inheriting the layout guard.
+async function requireAdminSession(request: Request) {
+  const { session } = await getSession(request);
+
+  try {
+    requireUserAuth(session, "/login");
+  } catch {
+    throw redirect("/login");
+  }
+
+  if (!isAdmin(session)) {
+    throw redirect("/login");
+  }
+
+  return session;
+}
+
 export async function loader({ request }: Route.LoaderArgs) {
+  await requireAdminSession(request);
   const integration = await getIntegration(HANDLE);
   const config = readConfig(integration?.config);
   const creds = integration ? getDecryptedCredentials(integration) : {};
@@ -116,7 +136,7 @@ async function verifyStripeKey(
 }
 
 export async function action({ request }: Route.ActionArgs) {
-  const { session } = await getSession(request);
+  const session = await requireAdminSession(request);
   const userId = session.userId;
 
   const formData = await request.formData();
@@ -425,21 +445,23 @@ export default function StripeIntegrationPage({
               {isSaving ? "Saving..." : "Save settings"}
             </button>
 
-            <verifyFetcher.Form method="post">
-              <input type="hidden" name="intent" value="verify" />
-              <button
-                type="submit"
-                disabled={isVerifying || !data.secrets.hasSecretKey}
-                title={
-                  data.secrets.hasSecretKey
-                    ? "Test the saved secret key against the Stripe API"
-                    : "Save a secret key first"
-                }
-                className="px-4 py-2 border border-theme rounded-lg transition hover:bg-theme-tertiary disabled:opacity-50 cursor-pointer"
-              >
-                {isVerifying ? "Testing..." : "Test connection"}
-              </button>
-            </verifyFetcher.Form>
+            {/* Submitted programmatically: a nested <form> is invalid HTML and
+                the parser would fold its `intent` into the save form above. */}
+            <button
+              type="button"
+              onClick={() =>
+                verifyFetcher.submit({ intent: "verify" }, { method: "post" })
+              }
+              disabled={isVerifying || !data.secrets.hasSecretKey}
+              title={
+                data.secrets.hasSecretKey
+                  ? "Test the saved secret key against the Stripe API"
+                  : "Save a secret key first"
+              }
+              className="px-4 py-2 border border-theme rounded-lg transition hover:bg-theme-tertiary disabled:opacity-50 cursor-pointer"
+            >
+              {isVerifying ? "Testing..." : "Test connection"}
+            </button>
           </div>
         </saveFetcher.Form>
       </div>

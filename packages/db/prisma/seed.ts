@@ -111,17 +111,12 @@ async function main() {
   console.log("\nCreating demo lobby...");
 
   const demoLobby = await prisma.lobby.upsert({
-    where: {
-      accountId_slug: {
-        accountId: demoAccount.id,
-        slug: "main",
-      },
-    },
+    where: { slug: "demo" },
     update: {},
     create: {
       accountId: demoAccount.id,
       name: "Main Lobby",
-      slug: "main",
+      slug: "demo",
       title: "Demo Band - Private Listening Room",
       description: "Welcome to our private music lobby. Enjoy exclusive tracks!",
       isPublished: true,

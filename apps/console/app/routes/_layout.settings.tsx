@@ -56,7 +56,7 @@ export async function action({ request }: Route.ActionArgs) {
   // Server-only imports
   const { getSession, requireUserAuth } = await import("@secretlobby/auth");
   const { csrfProtect } = await import("@secretlobby/auth/csrf");
-  const { getAccountBySlug } = await import("~/models/queries/account.server");
+  const { checkSubdomainAvailable } = await import("@secretlobby/db");
   const { getDomainByDomain } = await import("~/models/queries/domain.server");
   const { updateAccountSlug } = await import("~/models/mutations/account.server");
   const { createDomain, deleteDomain } = await import("~/models/mutations/domain.server");
@@ -125,17 +125,10 @@ export async function action({ request }: Route.ActionArgs) {
         return { error: "Subdomain is required" };
       }
 
-      // Validate slug format
-      const slugRegex = /^[a-z][a-z0-9-]*$/;
-      if (!slugRegex.test(newSlug)) {
-        return { error: "Subdomain must start with a letter and contain only lowercase letters, numbers, and hyphens" };
-      }
-
-      // Check if slug is already taken
-      const existingAccount = await getAccountBySlug(newSlug);
-
-      if (existingAccount && existingAccount.id !== accountId) {
-        return { error: "This subdomain is already taken" };
+      // Account.slug shares the subdomain namespace with Lobby.slug.
+      const available = await checkSubdomainAvailable(newSlug, { accountId });
+      if (!available.ok) {
+        return { error: available.error };
       }
 
       // Update account slug
@@ -223,10 +216,7 @@ export default function Settings() {
               </button>
             </div>
             <p className="text-xs text-theme-secondary mt-2">
-              Your lobby will be accessible at: <strong>{account.slug}.{baseDomain}</strong>
-              {defaultLobby && defaultLobby.slug !== "main" && (
-                <> or <strong>{account.slug}.{baseDomain}/{defaultLobby.slug}</strong></>
-              )}
+              Each lobby has its own subdomain: <strong>lobby-handle.{baseDomain}</strong>
             </p>
           </div>
         </Form>

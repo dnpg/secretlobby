@@ -65,11 +65,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   const isLocalDev = hostname.includes("localhost") || hostname.includes(".local") || hostname.startsWith("127.0.0.1");
   const protocol = isLocalDev ? "http" : "https";
 
-  // Build the lobby URL (with lobby slug for non-default lobbies)
-  let lobbyUrl = `${protocol}://${account.slug}.${baseDomain}`;
-  if (!lobby.isDefault) {
-    lobbyUrl += `/${lobby.slug}`;
-  }
+  let lobbyUrl = `${protocol}://${lobby.slug}.${baseDomain}`;
 
   // Add preview token for unpublished lobbies
   if (previewToken) {
@@ -82,17 +78,18 @@ export async function loader({ request, params }: Route.LoaderArgs) {
       name: lobby.name,
       slug: lobby.slug,
       title: lobby.title,
-      isDefault: lobby.isDefault,
+      isStarred: lobby.isStarred,
       isPublished: lobby.isPublished,
     },
     lobbyUrl,
+    baseDomain,
   };
 }
 
 export async function action({ request, params }: Route.ActionArgs) {
   const { getSession, requireUserAuth } = await import("@secretlobby/auth");
   const { getLobbyById } = await import("~/models/queries/lobby.server");
-  const { updateLobby } = await import("~/models/mutations/lobby.server");
+  const { updateLobby, toggleLobbyStar } = await import("~/models/mutations/lobby.server");
   const { createLogger, formatError } = await import("@secretlobby/logger/server");
 
   const logger = createLogger({ service: "console:lobby" });
@@ -131,6 +128,11 @@ export async function action({ request, params }: Route.ActionArgs) {
         return { success: "Lobby unpublished" };
       }
 
+      case "toggle-star": {
+        const updated = await toggleLobbyStar(lobbyId);
+        return { success: updated.isStarred ? "Lobby starred" : "Lobby unstarred" };
+      }
+
       default:
         return { error: "Invalid action" };
     }
@@ -160,7 +162,7 @@ function EyeIcon() {
 }
 
 export default function LobbyLayout() {
-  const { lobby, lobbyUrl } = useLoaderData<typeof loader>();
+  const { lobby, lobbyUrl, baseDomain } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
@@ -181,9 +183,31 @@ export default function LobbyLayout() {
         <div>
           <div className="flex items-center gap-3 flex-wrap">
             <h1 className="text-2xl font-bold">{lobby.title || lobby.name}</h1>
-            {lobby.isDefault && (
-              <span className="badge-brand">Default</span>
-            )}
+            <Form method="post">
+              <input type="hidden" name="intent" value="toggle-star" />
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className={cn(
+                  "p-1 rounded transition",
+                  lobby.isStarred
+                    ? "text-(--color-brand-red)"
+                    : "text-theme-muted hover:text-theme-secondary",
+                  isSubmitting ? "opacity-50 cursor-not-allowed" : "cursor-pointer",
+                )}
+                title={lobby.isStarred ? "Unstar lobby" : "Star lobby"}
+              >
+                {lobby.isStarred ? (
+                  <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
+                  </svg>
+                ) : (
+                  <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
+                  </svg>
+                )}
+              </button>
+            </Form>
             <span
               className={cn(
                 "px-2 py-1 text-xs font-medium rounded-full",
@@ -195,7 +219,9 @@ export default function LobbyLayout() {
               {lobby.isPublished ? "Published" : "Draft"}
             </span>
           </div>
-          <p className="text-sm text-theme-muted mt-1">/{lobby.slug}</p>
+          <p className="text-sm text-theme-muted mt-1">
+            {lobby.slug}.{baseDomain}
+          </p>
         </div>
 
         {/* Action Buttons */}
@@ -300,7 +326,7 @@ export interface LobbyContext {
     name: string;
     slug: string;
     title: string | null;
-    isDefault: boolean;
+    isStarred: boolean;
     isPublished: boolean;
   };
 }

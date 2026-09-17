@@ -1,0 +1,2 @@
+-- AlterEnum
+ALTER TYPE "LobbyAccessPolicy" ADD VALUE 'EMAIL_REQUIRED' BEFORE 'INVITE_ONLY';

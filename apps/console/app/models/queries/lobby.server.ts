@@ -193,9 +193,9 @@ export async function getLobbyByIdWithTracks(lobbyId: string) {
   });
 }
 
-export async function getLobbyBySlug(accountId: string, slug: string) {
+export async function getLobbyBySlug(slug: string) {
   return prisma.lobby.findUnique({
-    where: { accountId_slug: { accountId, slug } },
+    where: { slug },
   });
 }
 
@@ -206,13 +206,14 @@ export async function getLobbyBySlug(accountId: string, slug: string) {
 export async function getLobbiesByAccountId(accountId: string) {
   return prisma.lobby.findMany({
     where: { accountId },
-    orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+    orderBy: [{ isStarred: "desc" }, { createdAt: "desc" }],
     select: {
       id: true,
       name: true,
       slug: true,
       title: true,
       isDefault: true,
+      isStarred: true,
       isPublished: true,
       createdAt: true,
       updatedAt: true,
@@ -261,7 +262,7 @@ export async function searchLobbies(
 
   return prisma.lobby.findMany({
     where,
-    orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+    orderBy: [{ isStarred: "desc" }, { createdAt: "desc" }],
     skip,
     take: perPage,
     select: {
@@ -270,6 +271,7 @@ export async function searchLobbies(
       slug: true,
       title: true,
       isDefault: true,
+      isStarred: true,
       isPublished: true,
       createdAt: true,
       updatedAt: true,

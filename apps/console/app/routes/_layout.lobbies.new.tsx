@@ -57,7 +57,8 @@ export async function loader({ request }: Route.LoaderArgs) {
 export async function action({ request }: Route.ActionArgs) {
   const { getSession, requireUserAuth, updateSession } = await import("@secretlobby/auth");
   const { createLobby, duplicateLobby } = await import("~/models/mutations/lobby.server");
-  const { getLobbyBySlug, getLobbyById } = await import("~/models/queries/lobby.server");
+  const { getLobbyById } = await import("~/models/queries/lobby.server");
+  const { checkSubdomainAvailable } = await import("@secretlobby/db");
   const { enforceAccountLimit } = await import("@secretlobby/payments/billing");
   const { createLogger, formatError } = await import("@secretlobby/logger/server");
 
@@ -91,19 +92,11 @@ export async function action({ request }: Route.ActionArgs) {
     return { error: "Name must be at least 2 characters" };
   }
 
-  if (!slug || slug.length < 2) {
-    return { error: "Slug must be at least 2 characters" };
-  }
-
-  // Validate slug format (alphanumeric and hyphens only)
-  if (!/^[a-z0-9-]+$/.test(slug)) {
-    return { error: "Slug can only contain lowercase letters, numbers, and hyphens" };
-  }
-
-  // Check for duplicate slug
-  const existing = await getLobbyBySlug(accountId, slug);
-  if (existing) {
-    return { error: "A lobby with this slug already exists" };
+  // The slug becomes {slug}.{CORE_DOMAIN}, a namespace shared with Account.slug
+  // and the reserved app hosts — checkSubdomainAvailable covers all three.
+  const available = await checkSubdomainAvailable(slug);
+  if (!available.ok) {
+    return { error: available.error };
   }
 
   try {

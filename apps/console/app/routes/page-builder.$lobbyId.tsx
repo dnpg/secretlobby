@@ -389,7 +389,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   // HTTPS port implied by the protocol. The lobby app must be reachable at
   // `{account}.{coreDomain}` for cross-origin audio to work.
   const lobbyPort = isLocalDev ? ":3002" : "";
-  const lobbyOrigin = `${protocol}://${account.slug}.${baseDomain}${lobbyPort}`;
+  const lobbyOrigin = `${protocol}://${lobby.slug}.${baseDomain}${lobbyPort}`;
 
   // Mint a preview token so the page-builder canvas can hit the lobby's HLS
   // endpoints even when the lobby isn't published yet. Always generated —

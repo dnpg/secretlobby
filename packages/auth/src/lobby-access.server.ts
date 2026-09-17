@@ -3,7 +3,7 @@
 // Companion to lobby-password.server.ts. This module owns the runtime
 // decisions for two orthogonal axes on each Lobby:
 //
-//   * accessPolicy:   PUBLIC | INVITE_ONLY | DOMAIN_ALLOWLIST
+//   * accessPolicy:   PUBLIC | EMAIL_REQUIRED | INVITE_ONLY | DOMAIN_ALLOWLIST
 //   * identity flags: identityEmail (magic link) and identityGoogle (OAuth)
 //
 // Plus the password gate (passwordRequired) which composes on top.
@@ -143,6 +143,7 @@ export async function checkLobbyAccess(
 
   switch (lobby.accessPolicy) {
     case "PUBLIC":
+    case "EMAIL_REQUIRED":
       return { allowed: true };
 
     case "DOMAIN_ALLOWLIST":

@@ -6,7 +6,7 @@ import { normalizeEmail, isValidEmailShape } from "@secretlobby/auth/lobby-acces
 // =============================================================================
 
 export interface UpdateLobbyAccessInput {
-  accessPolicy: "PUBLIC" | "INVITE_ONLY" | "DOMAIN_ALLOWLIST";
+  accessPolicy: "PUBLIC" | "EMAIL_REQUIRED" | "INVITE_ONLY" | "DOMAIN_ALLOWLIST";
   identityEmail: boolean;
   identityGoogle: boolean;
   passwordRequired: boolean;
@@ -29,6 +29,7 @@ export async function updateLobbyAccessSettings(
 ): Promise<UpdateLobbyAccessResult> {
   if (
     input.accessPolicy !== "PUBLIC" &&
+    input.accessPolicy !== "EMAIL_REQUIRED" &&
     !input.identityEmail &&
     !input.identityGoogle
   ) {
@@ -55,11 +56,17 @@ export async function updateLobbyAccessSettings(
     return { ok: false, error: "domains_required" };
   }
 
+  // EMAIL_REQUIRED *is* email identity — that's why it's exempt from the
+  // identity check above. Persist the flag to match, so the login page and the
+  // magic-link handler don't disagree about whether email sign-in is on.
+  const identityEmail =
+    input.accessPolicy === "EMAIL_REQUIRED" ? true : input.identityEmail;
+
   await prisma.lobby.update({
     where: { id: lobbyId },
     data: {
       accessPolicy: input.accessPolicy,
-      identityEmail: input.identityEmail,
+      identityEmail,
       identityGoogle: input.identityGoogle,
       passwordRequired: input.passwordRequired,
       allowedDomains: normalizedDomains,

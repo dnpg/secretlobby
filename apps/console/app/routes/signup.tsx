@@ -303,7 +303,7 @@ export async function action({ request }: Route.ActionArgs) {
   const { createAccount, updateAccountDefaultLobby } = await import("~/models/mutations/account.server");
   const { createLobby } = await import("~/models/mutations/lobby.server");
   const { createLogger, formatError } = await import("@secretlobby/logger/server");
-  const { prisma, InvitationStatus } = await import("@secretlobby/db");
+  const { prisma, InvitationStatus, createAdminNotification } = await import("@secretlobby/db");
 
   const logger = createLogger({ service: "console:signup" });
 
@@ -472,6 +472,13 @@ export async function action({ request }: Route.ActionArgs) {
           status: InvitationStatus.USED,
           usedAt: new Date(),
         },
+      });
+
+      await createAdminNotification({
+        type: "INVITATION_ACCEPTED",
+        title: "Invitation accepted",
+        message: invitation.email,
+        data: { invitationId: invitation.id },
       });
 
       // Update interested person if linked

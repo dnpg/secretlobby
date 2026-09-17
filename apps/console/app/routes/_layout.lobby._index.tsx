@@ -36,6 +36,8 @@ export async function loader({ request, params }: Route.LoaderArgs) {
       name: lobby.name,
       title: lobby.title,
       description: lobby.description,
+      seoTitle: lobby.seoTitle,
+      seoDescription: lobby.seoDescription,
     },
   };
 }
@@ -71,14 +73,23 @@ export async function action({ request, params }: Route.ActionArgs) {
 
   try {
     switch (intent) {
-      case "update-band-info": {
-        const title = formData.get("bandName") as string;
-        const description = formData.get("bandDescription") as string;
+      case "update-content": {
+        const name = (formData.get("name") as string)?.trim();
+        if (!name) {
+          return { error: "Lobby name is required" };
+        }
+        const title = formData.get("displayTitle") as string;
+        const description = formData.get("displayDescription") as string;
+        const seoTitle = formData.get("seoTitle") as string;
+        const seoDescription = formData.get("seoDescription") as string;
         await updateLobbyContent(lobbyId, {
+          name,
           title: title || null,
           description: description || null,
+          seoTitle: seoTitle || null,
+          seoDescription: seoDescription || null,
         });
-        return { success: "Lobby info updated successfully" };
+        return { success: "Lobby content updated successfully" };
       }
 
       default:
@@ -104,40 +115,83 @@ export default function LobbyContentPage() {
   return (
     <div className="space-y-8">
       <section className="bg-theme-secondary rounded-xl p-6 border border-theme">
-        <h2 className="text-lg font-semibold mb-4">Lobby Information</h2>
-        <p className="text-sm text-theme-secondary mb-4">
-          Set your lobby title and description that will appear to visitors.
-        </p>
-        <Form method="post" className="space-y-4">
-          <input type="hidden" name="intent" value="update-band-info" />
+        <h2 className="text-lg font-semibold mb-4">Lobby Content</h2>
+        <Form method="post" className="space-y-6">
+          <input type="hidden" name="intent" value="update-content" />
+
           <div>
-            <label className="block text-sm font-medium mb-2">Lobby Title</label>
+            <label className="block text-sm font-medium mb-2">Lobby Name</label>
+            <p className="text-xs text-theme-muted mb-1">Internal name used to identify this lobby in the console</p>
             <input
               type="text"
-              name="bandName"
-              defaultValue={lobby.title || ""}
-              className="w-full px-4 py-2 bg-theme-tertiary rounded-lg border border-theme focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]"
-              placeholder="Enter lobby title"
+              name="name"
+              defaultValue={lobby.name}
+              required
+              className="input w-full"
+              placeholder="Enter lobby name"
             />
           </div>
+
+          <hr className="border-theme" />
+
           <div>
-            <label className="block text-sm font-medium mb-2">Description</label>
+            <label className="block text-sm font-medium mb-2">Display Title</label>
+            <p className="text-xs text-theme-muted mb-1">Shown to visitors on the lobby page</p>
+            <input
+              type="text"
+              name="displayTitle"
+              defaultValue={lobby.title || ""}
+              className="input w-full"
+              placeholder="Enter display title"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium mb-2">Display Description</label>
+            <p className="text-xs text-theme-muted mb-1">Shown to visitors on the lobby page</p>
             <RichTextEditor
-              name="bandDescription"
+              name="displayDescription"
               defaultValue={lobby.description || ""}
-              placeholder="Enter lobby description..."
+              placeholder="Enter display description..."
               features={["bold", "italic", "underline", "textAlign", "heading", "bulletList", "orderedList", "link", "blockquote", "htmlSource"]}
             />
           </div>
+
+          <hr className="border-theme" />
+
+          <div>
+            <label className="block text-sm font-medium mb-2">SEO Title</label>
+            <p className="text-xs text-theme-muted mb-1">Used for search engine results and browser tab</p>
+            <input
+              type="text"
+              name="seoTitle"
+              defaultValue={lobby.seoTitle || ""}
+              className="input w-full"
+              placeholder="Enter SEO title"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium mb-2">SEO Description</label>
+            <p className="text-xs text-theme-muted mb-1">Shown in search engine result snippets</p>
+            <textarea
+              name="seoDescription"
+              defaultValue={lobby.seoDescription || ""}
+              className="input w-full"
+              rows={3}
+              placeholder="Enter SEO description"
+            />
+          </div>
+
           <button
             type="submit"
             disabled={isSubmitting}
             className={cn(
-              "px-6 py-2 btn-primary rounded-lg transition disabled:opacity-50",
-              isSubmitting ? "cursor-not-allowed" : "cursor-pointer",
+              "px-6 py-2 btn-primary rounded-lg transition disabled:opacity-50 cursor-pointer",
+              isSubmitting && "cursor-not-allowed",
             )}
           >
-            Save Lobby Info
+            Save Content
           </button>
         </Form>
       </section>

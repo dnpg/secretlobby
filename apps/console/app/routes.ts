@@ -38,7 +38,10 @@ export default [
       route("playlists/:playlistId", "routes/_layout.lobby.playlists.$playlistId.tsx"),
       route("social", "routes/_layout.lobby.social.tsx"),
       route("access", "routes/_layout.lobby.access.tsx"),
+      route("invitations", "routes/_layout.lobby.invitations.tsx"),
       route("users", "routes/_layout.lobby.users.tsx"),
+      route("domains", "routes/_layout.lobby.domains.tsx"),
+      route("team", "routes/_layout.lobby.team.tsx"),
     ]),
 
     // Global routes (account-level, not per-lobby)

@@ -46,7 +46,7 @@ interface MagicLinkLobby {
   title: string | null;
   name: string;
   isDefault: boolean;
-  accessPolicy: "PUBLIC" | "INVITE_ONLY" | "DOMAIN_ALLOWLIST";
+  accessPolicy: "PUBLIC" | "EMAIL_REQUIRED" | "INVITE_ONLY" | "DOMAIN_ALLOWLIST";
   allowedDomains: string[];
   passwordRequired: boolean;
   password: string | null;
@@ -109,7 +109,9 @@ export async function handleMagicLinkRequest(
   );
   const logger = createLogger({ service: "lobby:magic-link" });
 
-  if (!lobby.identityEmail) {
+  // EMAIL_REQUIRED implies email sign-in even if the flag was never set (rows
+  // written before updateLobbyAccessSettings started forcing it).
+  if (!lobby.identityEmail && lobby.accessPolicy !== "EMAIL_REQUIRED") {
     return { magicLink: true, error: "This lobby doesn't accept email sign-in." };
   }
 

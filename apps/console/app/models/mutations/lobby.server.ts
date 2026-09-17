@@ -8,8 +8,11 @@ import { encryptLobbyPassword } from "@secretlobby/auth/lobby-password";
 export async function updateLobbyContent(
   lobbyId: string,
   data: {
+    name?: string;
     title?: string | null;
     description?: string | null;
+    seoTitle?: string | null;
+    seoDescription?: string | null;
   }
 ) {
   return prisma.lobby.update({
@@ -109,6 +112,18 @@ export async function updateLobby(
   });
 }
 
+export async function toggleLobbyStar(lobbyId: string) {
+  const lobby = await prisma.lobby.findUnique({
+    where: { id: lobbyId },
+    select: { isStarred: true },
+  });
+  if (!lobby) throw new Error("Lobby not found");
+  return prisma.lobby.update({
+    where: { id: lobbyId },
+    data: { isStarred: !lobby.isStarred },
+  });
+}
+
 export async function deleteLobby(lobbyId: string) {
   return prisma.lobby.delete({
     where: { id: lobbyId },
@@ -159,6 +174,8 @@ export async function duplicateLobby(
       accountId: true,
       title: true,
       description: true,
+      seoTitle: true,
+      seoDescription: true,
       settings: true,
       backgroundMediaId: true,
       backgroundMediaDarkId: true,
@@ -180,6 +197,8 @@ export async function duplicateLobby(
       slug: newSlug,
       title: sourceLobby.title,
       description: sourceLobby.description,
+      seoTitle: sourceLobby.seoTitle,
+      seoDescription: sourceLobby.seoDescription,
       settings: sourceLobby.settings ? JSON.parse(JSON.stringify(sourceLobby.settings)) : {},
       isDefault: false,
       isPublished: false,

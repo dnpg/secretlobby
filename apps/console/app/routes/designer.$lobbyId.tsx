@@ -48,7 +48,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   const baseDomain = process.env.CORE_DOMAIN || "secretlobby.co";
   const lobbyPort = process.env.LOBBY_PORT || "";
   const portSuffix = lobbyPort ? `:${lobbyPort}` : "";
-  const lobbyApiUrl = `http://${account.slug}.${baseDomain}${portSuffix}`;
+  const lobbyApiUrl = `http://${lobby.slug}.${baseDomain}${portSuffix}`;
 
   // Generate initial designer tokens for both pages
   const lobbyToken = generateDesignerToken(lobbyId, accountId, "lobby");
@@ -60,7 +60,6 @@ export async function loader({ request, params }: Route.LoaderArgs) {
       name: lobby.name,
       slug: lobby.slug,
       title: lobby.title,
-      isDefault: lobby.isDefault,
     },
     lobbyApiUrl,
     initialTokens: {

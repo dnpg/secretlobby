@@ -716,7 +716,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   // `resolveLoginReasonMessage`.
   const needsLogin =
     !isAuthenticated &&
-    (lobby.passwordRequired || lobby.identityEmail || lobby.identityGoogle);
+    (lobby.accessPolicy === "EMAIL_REQUIRED" || lobby.passwordRequired || lobby.identityEmail || lobby.identityGoogle);
   // Backwards-compat name — preserved because downstream loader logic
   // gates on it ("don't fetch tracks when on the login screen").
   const needsPassword = needsLogin;
@@ -1228,9 +1228,9 @@ export async function loader({ request }: Route.LoaderArgs) {
   // off, we omit accessMode so LoginPanel falls back to its legacy
   // password-only render — same behavior as before this refactor.
   const accessMode =
-    needsLogin && (lobby.identityEmail || lobby.identityGoogle)
+    needsLogin && (lobby.identityEmail || lobby.identityGoogle || lobby.accessPolicy === "EMAIL_REQUIRED")
       ? {
-          identityEmail: lobby.identityEmail,
+          identityEmail: lobby.identityEmail || lobby.accessPolicy === "EMAIL_REQUIRED",
           identityGoogle: lobby.identityGoogle,
           passwordRequired: lobby.passwordRequired,
           googleSignInUrl,

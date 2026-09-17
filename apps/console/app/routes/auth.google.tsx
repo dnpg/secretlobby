@@ -60,11 +60,11 @@ export async function loader({ request }: Route.LoaderArgs) {
       where: { id: lobbyIdParam },
       select: {
         id: true,
+        slug: true,
         identityGoogle: true,
         isPublished: true,
         isDefault: true,
         accountId: true,
-        account: { select: { slug: true } },
       },
     });
     if (!lobby || !lobby.isPublished || !lobby.identityGoogle) {
@@ -72,7 +72,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     }
 
     const coreDomain = (process.env.CORE_DOMAIN || "secretlobby.co").toLowerCase();
-    const subdomainHost = `${lobby.account.slug.toLowerCase()}.${coreDomain}`;
+    const subdomainHost = `${lobby.slug.toLowerCase()}.${coreDomain}`;
 
     // Allow the subdomain unconditionally, and the localhost host in
     // dev. Custom domains have to be looked up against verified Domain

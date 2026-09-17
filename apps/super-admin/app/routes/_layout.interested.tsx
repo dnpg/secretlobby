@@ -1,6 +1,12 @@
+import { useMemo } from "react";
 import { useLoaderData, Form, useActionData, useNavigation } from "react-router";
 import type { Route } from "./+types/_layout.interested";
-import { useState } from "react";
+import type { ColumnDef } from "@tanstack/react-table";
+import {
+  DataTable,
+  createDateColumn,
+  parsePositiveInt,
+} from "@secretlobby/data-table";
 
 export function meta() {
   return [{ title: "Interested People - Super Admin" }];
@@ -16,11 +22,16 @@ export async function loader({ request }: Route.LoaderArgs) {
   requireAdminRole(session);
 
   const url = new URL(request.url);
-  const filter = (url.searchParams.get("filter") || "all") as "all" | "not-invited" | "invited" | "converted";
-  const page = parseInt(url.searchParams.get("page") || "1", 10);
+  const FILTERS = ["all", "not-invited", "invited", "converted"] as const;
+  const filterRaw = url.searchParams.get("filter") || "all";
+  const filter = (FILTERS as readonly string[]).includes(filterRaw)
+    ? (filterRaw as (typeof FILTERS)[number])
+    : "all";
+  const page = parsePositiveInt(url.searchParams.get("page"), 1);
+  const pageSize = parsePositiveInt(url.searchParams.get("limit"), 50, 200);
 
   const [data, stats] = await Promise.all([
-    getInterestedWithPagination({ filter, page, pageSize: 50 }),
+    getInterestedWithPagination({ filter, page, pageSize }),
     getInvitationStats(),
   ]);
 
@@ -29,6 +40,8 @@ export async function loader({ request }: Route.LoaderArgs) {
     pagination: data.pagination,
     stats: stats.interested,
     filter,
+    page,
+    pageSize,
   };
 }
 
@@ -73,8 +86,11 @@ export async function action({ request }: Route.ActionArgs) {
   return { error: "Invalid action" };
 }
 
+type InterestedRow = Awaited<ReturnType<typeof loader>>["interested"][number];
+
 export default function InterestedPage() {
-  const { interested, pagination, stats, filter } = useLoaderData<typeof loader>();
+  const { interested, pagination, stats, filter, page, pageSize } =
+    useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
@@ -85,6 +101,64 @@ export default function InterestedPage() {
     { value: "invited", label: "Invited", count: stats.total - stats.notInvited - stats.converted },
     { value: "converted", label: "Converted", count: stats.converted },
   ];
+
+  const columns = useMemo(
+    (): ColumnDef<InterestedRow, any>[] => [
+      {
+        accessorKey: "email",
+        header: "Email",
+        cell: (info) => (
+          <span className="text-sm">{info.getValue() as string}</span>
+        ),
+      },
+      {
+        accessorKey: "name",
+        header: "Name",
+        cell: (info) => (
+          <span className="text-sm text-theme-secondary">
+            {(info.getValue() as string) || "-"}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "source",
+        header: "Source",
+        cell: (info) => (
+          <span className="text-sm text-theme-secondary">
+            {(info.getValue() as string) || "-"}
+          </span>
+        ),
+      },
+      createDateColumn<InterestedRow>("createdAt", "Signed Up", {
+        sortable: false,
+      }),
+      {
+        id: "status",
+        header: "Status",
+        cell: (info) => {
+          const person = info.row.original;
+          return (
+            <StatusBadge
+              inviteSentAt={person.inviteSentAt}
+              convertedAt={person.convertedAt}
+              invitationStatus={person.invitation?.status}
+            />
+          );
+        },
+        enableSorting: false,
+      },
+      {
+        id: "actions",
+        header: "Actions",
+        cell: (info) => {
+          const person = info.row.original;
+          return <ActionCell person={person} isSubmitting={isSubmitting} />;
+        },
+        enableSorting: false,
+      },
+    ],
+    [isSubmitting],
+  );
 
   return (
     <div className="container mx-auto px-4 py-8">
@@ -109,7 +183,6 @@ export default function InterestedPage() {
           </div>
         )}
 
-        {/* Statistics */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           <StatCard title="Total Signups" value={stats.total} />
           <StatCard title="Not Invited" value={stats.notInvited} variant="warning" />
@@ -117,115 +190,90 @@ export default function InterestedPage() {
           <StatCard title="Converted" value={stats.converted} variant="success" />
         </div>
 
-        {/* Filter and Table */}
-        <div className="card overflow-hidden">
-          <div className="px-6 py-4 border-b border-theme flex items-center justify-between">
-            <h3 className="text-xl font-semibold">People</h3>
-            <div className="flex gap-2">
-              {filters.map((f) => (
-                <a
-                  key={f.value}
-                  href={`?filter=${f.value}`}
-                  className={`px-3 py-1.5 text-sm font-medium rounded transition ${
-                    filter === f.value
-                      ? "bg-(--color-brand-red) text-white"
-                      : "bg-theme-tertiary text-theme-primary hover:bg-theme-secondary"
-                  }`}
-                >
-                  {f.label} ({f.count})
-                </a>
-              ))}
-            </div>
+        <div>
+          <div className="flex gap-2 mb-4">
+            {filters.map((f) => (
+              <a
+                key={f.value}
+                href={`?filter=${f.value}`}
+                className={`px-3 py-1.5 text-sm font-medium rounded transition cursor-pointer ${
+                  filter === f.value
+                    ? "bg-(--color-brand-red) text-white"
+                    : "bg-theme-tertiary text-theme-primary hover:bg-theme-secondary"
+                }`}
+              >
+                {f.label} ({f.count})
+              </a>
+            ))}
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="table-theme">
-              <thead>
-                <tr>
-                  <th>Email</th>
-                  <th>Name</th>
-                  <th>Source</th>
-                  <th>Signed Up</th>
-                  <th>Status</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {interested.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="text-center text-theme-secondary !py-8">
-                      No interested people found
-                    </td>
-                  </tr>
-                ) : (
-                  interested.map((person) => (
-                    <tr key={person.id}>
-                      <td className="text-sm">{person.email}</td>
-                      <td className="text-sm text-theme-secondary">
-                        {person.name || "-"}
-                      </td>
-                      <td className="text-sm text-theme-secondary">
-                        {person.source || "-"}
-                      </td>
-                      <td className="text-sm text-theme-secondary">
-                        {new Date(person.createdAt).toLocaleDateString()}
-                      </td>
-                      <td>
-                        <StatusBadge
-                          inviteSentAt={person.inviteSentAt}
-                          convertedAt={person.convertedAt}
-                          invitationStatus={person.invitation?.status}
-                        />
-                      </td>
-                      <td>
-                        {!person.inviteSentAt && !person.convertedAt && (
-                          <Form method="post" className="inline">
-                            <input type="hidden" name="intent" value="send-invite" />
-                            <input type="hidden" name="email" value={person.email} />
-                            <input type="hidden" name="interestedPersonId" value={person.id} />
-                            <button
-                              type="submit"
-                              disabled={isSubmitting}
-                              className="text-sm font-medium text-(--color-brand-red) hover:bg-(--color-brand-red) hover:text-white rounded px-2 py-1 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                            >
-                              Send Invite
-                            </button>
-                          </Form>
-                        )}
-                        {person.inviteSentAt && !person.convertedAt && person.invitation && (
-                          <span className="inline-flex items-center gap-2">
-                            <span className="text-sm text-theme-muted">Invited</span>
-                            {person.invitation.status === "PENDING" && (
-                              <Form method="post" className="inline">
-                                <input type="hidden" name="intent" value="resend-invite" />
-                                <input type="hidden" name="invitationId" value={person.invitation.id} />
-                                <button
-                                  type="submit"
-                                  disabled={isSubmitting}
-                                  className="text-sm font-medium text-(--color-brand-red) hover:bg-(--color-brand-red) hover:text-white rounded px-2 py-1 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                                >
-                                  Send new invite
-                                </button>
-                              </Form>
-                            )}
-                          </span>
-                        )}
-                        {person.convertedAt && (
-                          <span className="text-sm text-green-400">Converted</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          <Pagination pagination={pagination} />
+          <DataTable
+            columns={columns}
+            data={interested}
+            isServerSide={true}
+            totalItems={pagination.total}
+            pageCount={pagination.totalPages}
+            currentPage={page}
+            pageSize={pageSize}
+            enableSearch={false}
+            emptyMessage="No interested people found"
+          />
         </div>
       </div>
     </div>
   );
+}
+
+function ActionCell({
+  person,
+  isSubmitting,
+}: {
+  person: InterestedRow;
+  isSubmitting: boolean;
+}) {
+  if (!person.inviteSentAt && !person.convertedAt) {
+    return (
+      <Form method="post" className="inline">
+        <input type="hidden" name="intent" value="send-invite" />
+        <input type="hidden" name="email" value={person.email} />
+        <input type="hidden" name="interestedPersonId" value={person.id} />
+        <button
+          type="submit"
+          disabled={isSubmitting}
+          className="text-sm font-medium text-(--color-brand-red) hover:bg-(--color-brand-red) hover:text-white rounded px-2 py-1 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          Send Invite
+        </button>
+      </Form>
+    );
+  }
+
+  if (person.inviteSentAt && !person.convertedAt && person.invitation) {
+    return (
+      <span className="inline-flex items-center gap-2">
+        <span className="text-sm text-theme-muted">Invited</span>
+        {person.invitation.status === "PENDING" && (
+          <Form method="post" className="inline">
+            <input type="hidden" name="intent" value="resend-invite" />
+            <input type="hidden" name="invitationId" value={person.invitation.id} />
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="text-sm font-medium text-(--color-brand-red) hover:bg-(--color-brand-red) hover:text-white rounded px-2 py-1 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              Send new invite
+            </button>
+          </Form>
+        )}
+      </span>
+    );
+  }
+
+  if (person.convertedAt) {
+    return <span className="text-sm text-green-400">Converted</span>;
+  }
+
+  return null;
 }
 
 function StatCard({
@@ -286,71 +334,5 @@ function StatusBadge({
     <span className="px-2 py-1 text-xs font-medium rounded bg-theme-tertiary text-theme-primary border border-theme">
       Not Invited
     </span>
-  );
-}
-
-function Pagination({ pagination }: { pagination: any }) {
-  if (pagination.totalPages <= 1) return null;
-
-  const currentPage = pagination.page;
-  const totalPages = pagination.totalPages;
-
-  const pages: (number | string)[] = [];
-  if (totalPages <= 7) {
-    for (let i = 1; i <= totalPages; i++) pages.push(i);
-  } else {
-    pages.push(1);
-    if (currentPage > 3) pages.push("...");
-    const start = Math.max(2, currentPage - 1);
-    const end = Math.min(totalPages - 1, currentPage + 1);
-    for (let i = start; i <= end; i++) pages.push(i);
-    if (currentPage < totalPages - 2) pages.push("...");
-    pages.push(totalPages);
-  }
-
-  return (
-    <div className="px-6 py-4 border-t border-theme flex items-center justify-between">
-      <div className="text-sm text-theme-secondary">
-        Showing {((currentPage - 1) * pagination.pageSize) + 1} to{" "}
-        {Math.min(currentPage * pagination.pageSize, pagination.total)} of{" "}
-        {pagination.total} results
-      </div>
-
-      <div className="flex gap-1">
-        {currentPage > 1 ? (
-          <a href={`?page=${currentPage - 1}`} className="px-3 py-1 text-sm bg-theme-tertiary text-theme-primary rounded hover:bg-theme-secondary transition">
-            Previous
-          </a>
-        ) : (
-          <span className="px-3 py-1 text-sm bg-theme-card text-theme-muted rounded cursor-not-allowed">Previous</span>
-        )}
-
-        {pages.map((page, index) =>
-          typeof page === "number" ? (
-            <a
-              key={index}
-              href={`?page=${page}`}
-              className={`px-3 py-1 text-sm rounded transition ${
-                currentPage === page
-                  ? "bg-(--color-brand-red) text-white"
-                  : "bg-theme-tertiary text-theme-primary hover:bg-theme-secondary"
-              }`}
-            >
-              {page}
-            </a>
-          ) : (
-            <span key={index} className="px-3 py-1 text-sm text-theme-muted">{page}</span>
-          )
-        )}
-
-        {currentPage < totalPages ? (
-          <a href={`?page=${currentPage + 1}`} className="px-3 py-1 text-sm bg-theme-tertiary text-theme-primary rounded hover:bg-theme-secondary transition">
-            Next
-          </a>
-        ) : (
-          <span className="px-3 py-1 text-sm bg-theme-card text-theme-muted rounded cursor-not-allowed">Next</span>
-        )}
-      </div>
-    </div>
   );
 }

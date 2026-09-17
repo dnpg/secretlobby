@@ -106,8 +106,7 @@ export default function AccountDetails() {
   const { account, baseDomain, protocol, subscription, recentPayments } =
     useLoaderData<typeof loader>();
 
-  const primaryDomain = account.domains.find(d => d.status === "VERIFIED")?.domain
-    || `${account.slug}.${baseDomain}`;
+  const primaryDomain = account.domains.find(d => d.status === "VERIFIED")?.domain ?? null;
 
   return (
     <div className="space-y-6">
@@ -155,19 +154,21 @@ export default function AccountDetails() {
               </span>
             </dd>
           </div>
-          <div>
-            <dt className="text-sm text-theme-secondary">Primary Domain</dt>
-            <dd>
-              <a
-                href={`${protocol}://${primaryDomain}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="link-primary transition"
-              >
-                {primaryDomain}
-              </a>
-            </dd>
-          </div>
+          {primaryDomain && (
+            <div>
+              <dt className="text-sm text-theme-secondary">Custom Domain</dt>
+              <dd>
+                <a
+                  href={`${protocol}://${primaryDomain}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="link-primary transition cursor-pointer"
+                >
+                  {primaryDomain}
+                </a>
+              </dd>
+            </div>
+          )}
           <div>
             <dt className="text-sm text-theme-secondary">Created</dt>
             <dd>{new Date(account.createdAt).toLocaleString()}</dd>
