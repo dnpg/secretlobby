@@ -106,6 +106,22 @@ export async function updateLobby(
     isPublished?: boolean;
   }
 ) {
+  // Stamp `publishedAt` the first time a lobby goes live. The column has
+  // never been written before, so every existing lobby reads null here —
+  // only set it, never overwrite it on a later republish.
+  if (data.isPublished === true) {
+    const current = await prisma.lobby.findUnique({
+      where: { id: lobbyId },
+      select: { publishedAt: true },
+    });
+    if (current && !current.publishedAt) {
+      return prisma.lobby.update({
+        where: { id: lobbyId },
+        data: { ...data, publishedAt: new Date() },
+      });
+    }
+  }
+
   return prisma.lobby.update({
     where: { id: lobbyId },
     data,

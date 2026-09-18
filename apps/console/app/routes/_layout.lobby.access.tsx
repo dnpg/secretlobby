@@ -84,30 +84,24 @@ const REASON_TOASTS: Record<string, string> = {
 };
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const { getSession, requireUserAuth, getCsrfToken } = await import("@secretlobby/auth");
+  const { getCsrfToken } = await import("@secretlobby/auth");
+  const { requireLobbyPermission } = await import("@secretlobby/auth/lobby-permissions");
   const { decryptLobbyPassword } = await import("@secretlobby/auth/lobby-password");
   const {
     getLobbyAccessSettings,
   } = await import("~/models/queries/lobby-access.server");
 
-  const { session } = await getSession(request);
-  requireUserAuth(session);
-
-  const accountId = session.currentAccountId;
-  if (!accountId) {
-    throw redirect("/login");
-  }
-
-  const { lobbyId } = params;
-  if (!lobbyId) {
-    throw redirect("/lobbies");
-  }
+  const { lobby: lobbySummary, permissions } = await requireLobbyPermission(
+    request,
+    params.lobbyId,
+    "canEditSettings",
+  );
 
   const [lobby, csrfToken] = await Promise.all([
-    getLobbyAccessSettings(lobbyId),
+    getLobbyAccessSettings(lobbySummary.id),
     getCsrfToken(request),
   ]);
-  if (!lobby || lobby.accountId !== accountId) {
+  if (!lobby) {
     throw redirect("/lobbies");
   }
 
@@ -125,11 +119,12 @@ export async function loader({ request, params }: Route.LoaderArgs) {
       allowedDomains: lobby.allowedDomains,
     },
     csrfToken,
+    permissions,
   };
 }
 
 export async function action({ request, params }: Route.ActionArgs) {
-  const { getSession, requireUserAuth } = await import("@secretlobby/auth");
+  const { requireLobbyPermission } = await import("@secretlobby/auth/lobby-permissions");
   const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { getLobbyAccessSettings } = await import(
     "~/models/queries/lobby-access.server"
@@ -144,22 +139,15 @@ export async function action({ request, params }: Route.ActionArgs) {
 
   await csrfProtect(request);
 
-  const { session } = await getSession(request);
-  requireUserAuth(session);
-
-  const accountId = session.currentAccountId;
-  const userId = session.userId;
-  if (!accountId || !userId) {
-    return { error: "Not authenticated" };
-  }
-
-  const { lobbyId } = params;
-  if (!lobbyId) {
-    return { error: "Lobby ID required" };
-  }
+  const { lobby: lobbySummary } = await requireLobbyPermission(
+    request,
+    params.lobbyId,
+    "canEditSettings",
+  );
+  const lobbyId = lobbySummary.id;
 
   const lobby = await getLobbyAccessSettings(lobbyId);
-  if (!lobby || lobby.accountId !== accountId) {
+  if (!lobby) {
     return { error: "Lobby not found" };
   }
 

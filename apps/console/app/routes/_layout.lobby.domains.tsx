@@ -15,21 +15,20 @@ export function meta({ data }: Route.MetaArgs) {
 }
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const { getSession, requireUserAuth, getCsrfToken } = await import("@secretlobby/auth");
+  const { getCsrfToken } = await import("@secretlobby/auth");
+  const { requireLobbyPermission } = await import("@secretlobby/auth/lobby-permissions");
   const { getLobbyById } = await import("~/models/queries/lobby.server");
   const { prisma } = await import("@secretlobby/db");
 
-  const { session } = await getSession(request);
-  requireUserAuth(session);
+  const { lobby: lobbySummary, permissions } = await requireLobbyPermission(
+    request,
+    params.lobbyId,
+    "canEditSettings",
+  );
+  const accountId = lobbySummary.accountId;
 
-  const accountId = session.currentAccountId;
-  if (!accountId) throw redirect("/login");
-
-  const { lobbyId } = params;
-  if (!lobbyId) throw redirect("/lobbies");
-
-  const lobby = await getLobbyById(lobbyId);
-  if (!lobby || lobby.accountId !== accountId) throw redirect("/lobbies");
+  const lobby = await getLobbyById(lobbySummary.id);
+  if (!lobby) throw redirect("/lobbies");
 
   const csrfToken = await getCsrfToken(request);
 
@@ -51,7 +50,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   // unassigned domain must only show up on that lobby's page — listing it
   // everywhere claims it points at each lobby and lets any of them delete it.
   const lobbyDomains = domains.filter(
-    (d) => d.lobbyId === lobbyId || (!d.lobbyId && lobby.isDefault),
+    (d) => d.lobbyId === lobby.id || (!d.lobbyId && lobby.isDefault),
   );
   const baseDomain = process.env.CORE_DOMAIN || "secretlobby.co";
 
@@ -60,6 +59,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     lobbyDomains,
     baseDomain,
     csrfToken,
+    permissions,
   };
 }
 
@@ -76,24 +76,23 @@ function dnsHostFor(domain: string): string {
 const SLUG_REGEX = /^[a-z0-9][a-z0-9-]*[a-z0-9]$|^[a-z0-9]{2,}$/;
 
 export async function action({ request, params }: Route.ActionArgs) {
-  const { getSession, requireUserAuth } = await import("@secretlobby/auth");
+  const { requireLobbyPermission } = await import("@secretlobby/auth/lobby-permissions");
   const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { getLobbyById } = await import("~/models/queries/lobby.server");
   const { prisma, checkSubdomainAvailable } = await import("@secretlobby/db");
 
   await csrfProtect(request);
 
-  const { session } = await getSession(request);
-  requireUserAuth(session);
-
-  const accountId = session.currentAccountId;
-  if (!accountId) return { error: "Not authenticated" };
-
-  const { lobbyId } = params;
-  if (!lobbyId) return { error: "Lobby ID required" };
+  const { lobby: lobbySummary } = await requireLobbyPermission(
+    request,
+    params.lobbyId,
+    "canEditSettings",
+  );
+  const accountId = lobbySummary.accountId;
+  const lobbyId = lobbySummary.id;
 
   const lobby = await getLobbyById(lobbyId);
-  if (!lobby || lobby.accountId !== accountId) return { error: "Lobby not found" };
+  if (!lobby) return { error: "Lobby not found" };
 
   // Mirrors the loader's filter: this page may only act on domains it lists.
   const belongsToLobby = (d: { lobbyId: string | null }) =>

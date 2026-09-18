@@ -19,8 +19,9 @@ interface LobbyCard {
 
 export async function loader({ request }: Route.LoaderArgs) {
   const { getSession, requireUserAuth, getCsrfToken } = await import("@secretlobby/auth");
+  const { listVisibleLobbyIds } = await import("@secretlobby/auth/lobby-permissions");
   const { getPublicUrl } = await import("@secretlobby/storage");
-  const { getLobbiesByAccountId } = await import("~/models/queries/lobby.server");
+  const { prisma } = await import("@secretlobby/db");
   const { getAccountPlanLimits } = await import("~/models/queries/subscription.server");
 
   const { session } = await getSession(request);
@@ -31,8 +32,33 @@ export async function loader({ request }: Route.LoaderArgs) {
     throw redirect("/login");
   }
 
+  const { accountIds, extraLobbyIds } = await listVisibleLobbyIds(session);
+
   const [lobbies, limits, csrfToken] = await Promise.all([
-    getLobbiesByAccountId(accountId),
+    prisma.lobby.findMany({
+      where: { OR: [{ accountId: { in: accountIds } }, { id: { in: extraLobbyIds } }] },
+      orderBy: [{ isStarred: "desc" }, { createdAt: "desc" }],
+      select: {
+        id: true,
+        accountId: true,
+        name: true,
+        slug: true,
+        title: true,
+        isDefault: true,
+        isStarred: true,
+        isPublished: true,
+        createdAt: true,
+        updatedAt: true,
+        bannerMedia: {
+          select: {
+            id: true,
+            key: true,
+            filename: true,
+            type: true,
+          },
+        },
+      },
+    }),
     getAccountPlanLimits(accountId),
     getCsrfToken(request),
   ]);
@@ -48,12 +74,17 @@ export async function loader({ request }: Route.LoaderArgs) {
     createdAt: lobby.createdAt.toISOString(),
   }));
 
-  const canCreateMore = limits.maxLobbies === -1 || lobbies.length < limits.maxLobbies;
+  // The plan cap is about lobbies the current account owns, not everything
+  // visible in this list (which can include lobbies from other accounts via
+  // per-lobby team membership) — so count those separately from the display
+  // list.
+  const ownedCount = lobbies.filter((lobby) => lobby.accountId === accountId).length;
+  const canCreateMore = limits.maxLobbies === -1 || ownedCount < limits.maxLobbies;
 
   return {
     lobbies: lobbyCards,
     limits: {
-      current: lobbies.length,
+      current: ownedCount,
       max: limits.maxLobbies,
       canCreate: canCreateMore,
     },
@@ -64,7 +95,6 @@ export async function loader({ request }: Route.LoaderArgs) {
 export async function action({ request }: Route.ActionArgs) {
   const { getSession, requireUserAuth } = await import("@secretlobby/auth");
   const { csrfProtect } = await import("@secretlobby/auth/csrf");
-  const { getLobbyById } = await import("~/models/queries/lobby.server");
   const { toggleLobbyStar } = await import("~/models/mutations/lobby.server");
 
   await csrfProtect(request);
@@ -72,16 +102,14 @@ export async function action({ request }: Route.ActionArgs) {
   const { session } = await getSession(request);
   requireUserAuth(session);
 
-  const accountId = session.currentAccountId;
-  if (!accountId) return { error: "Not authenticated" };
-
   const formData = await request.formData();
   const intent = formData.get("intent");
   const lobbyId = formData.get("lobbyId") as string;
 
   if (intent === "toggle-star" && lobbyId) {
-    const lobby = await getLobbyById(lobbyId);
-    if (!lobby || lobby.accountId !== accountId) {
+    const { resolveLobbyPermissions } = await import("@secretlobby/auth/lobby-permissions");
+    const { lobby, permissions } = await resolveLobbyPermissions(session, lobbyId);
+    if (!lobby || !permissions.canEditSettings) {
       return { error: "Lobby not found" };
     }
     await toggleLobbyStar(lobbyId);

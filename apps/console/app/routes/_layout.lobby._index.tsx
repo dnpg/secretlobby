@@ -9,27 +9,21 @@ export function meta({ data }: Route.MetaArgs) {
 }
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const { getSession, requireUserAuth, getCsrfToken } = await import("@secretlobby/auth");
+  const { getCsrfToken } = await import("@secretlobby/auth");
+  const { requireLobbyPermission } = await import("@secretlobby/auth/lobby-permissions");
   const { getLobbyById } = await import("~/models/queries/lobby.server");
 
-  const { session } = await getSession(request);
-  requireUserAuth(session);
-
-  const accountId = session.currentAccountId;
-  if (!accountId) {
-    throw redirect("/login");
-  }
-
-  const { lobbyId } = params;
-  if (!lobbyId) {
-    throw redirect("/lobbies");
-  }
+  const { lobby: lobbySummary, permissions } = await requireLobbyPermission(
+    request,
+    params.lobbyId,
+    "canViewLobby",
+  );
 
   const [lobby, csrfToken] = await Promise.all([
-    getLobbyById(lobbyId),
+    getLobbyById(lobbySummary.id),
     getCsrfToken(request),
   ]);
-  if (!lobby || lobby.accountId !== accountId) {
+  if (!lobby) {
     throw redirect("/lobbies");
   }
 
@@ -43,13 +37,13 @@ export async function loader({ request, params }: Route.LoaderArgs) {
       seoDescription: lobby.seoDescription,
     },
     csrfToken,
+    permissions,
   };
 }
 
 export async function action({ request, params }: Route.ActionArgs) {
-  const { getSession, requireUserAuth } = await import("@secretlobby/auth");
+  const { requireLobbyPermission } = await import("@secretlobby/auth/lobby-permissions");
   const { csrfProtect } = await import("@secretlobby/auth/csrf");
-  const { getLobbyById } = await import("~/models/queries/lobby.server");
   const { updateLobbyContent } = await import("~/models/mutations/lobby.server");
   const { createLogger, formatError } = await import("@secretlobby/logger/server");
 
@@ -57,23 +51,12 @@ export async function action({ request, params }: Route.ActionArgs) {
 
   await csrfProtect(request);
 
-  const { session } = await getSession(request);
-  requireUserAuth(session);
-
-  const accountId = session.currentAccountId;
-  if (!accountId) {
-    return { error: "Not authenticated" };
-  }
-
-  const { lobbyId } = params;
-  if (!lobbyId) {
-    return { error: "Lobby ID required" };
-  }
-
-  const lobby = await getLobbyById(lobbyId);
-  if (!lobby || lobby.accountId !== accountId) {
-    return { error: "Lobby not found" };
-  }
+  const { lobby: lobbyRef } = await requireLobbyPermission(
+    request,
+    params.lobbyId,
+    "canManageContent",
+  );
+  const lobbyId = lobbyRef.id;
 
   const formData = await request.formData();
   const intent = formData.get("intent");
@@ -109,10 +92,11 @@ export async function action({ request, params }: Route.ActionArgs) {
 }
 
 export default function LobbyContentPage() {
-  const { lobby, csrfToken } = useLoaderData<typeof loader>();
+  const { lobby, csrfToken, permissions } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
+  const canManageContent = permissions.canManageContent;
 
   useEffect(() => {
     if (actionData?.success) toast.success(actionData.success);
@@ -126,6 +110,7 @@ export default function LobbyContentPage() {
         <Form method="post" className="space-y-6">
           <input type="hidden" name="_csrf" value={csrfToken} />
           <input type="hidden" name="intent" value="update-content" />
+          <fieldset disabled={!canManageContent} className="space-y-6 contents">
 
           <div>
             <label className="block text-sm font-medium mb-2">Lobby Name</label>
@@ -190,17 +175,20 @@ export default function LobbyContentPage() {
               placeholder="Enter SEO description"
             />
           </div>
+          </fieldset>
 
-          <button
-            type="submit"
-            disabled={isSubmitting}
-            className={cn(
-              "px-6 py-2 btn-primary rounded-lg transition disabled:opacity-50 cursor-pointer",
-              isSubmitting && "cursor-not-allowed",
-            )}
-          >
-            Save Content
-          </button>
+          {canManageContent && (
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className={cn(
+                "px-6 py-2 btn-primary rounded-lg transition disabled:opacity-50 cursor-pointer",
+                isSubmitting && "cursor-not-allowed",
+              )}
+            >
+              Save Content
+            </button>
+          )}
         </Form>
       </section>
     </div>
