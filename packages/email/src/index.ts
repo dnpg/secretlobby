@@ -6,6 +6,15 @@ export { sendInvitationEmail } from "./invitation.js";
 export { sendLobbyMagicLinkEmail } from "./lobby-magic-link.js";
 export { sendLobbyInvitationEmail } from "./lobby-invitation.js";
 export { sendFeedbackNotificationEmail } from "./feedback-notification.js";
+export { sendLobbyTeamInviteEmail } from "./lobby-team-invite.js";
+export {
+  sendLobbyTransferRequestEmail,
+  sendLobbyTransferAcceptedEmail,
+} from "./lobby-transfer-request.js";
+export {
+  sendLobbyAccessRequestedEmail,
+  sendLobbyAccessApprovedEmail,
+} from "./lobby-access-request.js";
 export {
   getAssembledEmail,
   type EmailRepository,

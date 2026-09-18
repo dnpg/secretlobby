@@ -46,6 +46,19 @@ export {
   getActiveKeyId,
 } from "./lobby-password.server.js";
 
+// Media source-file key encryption at rest. Same AEAD scheme as
+// lobby-password.server.ts, independent keyring.
+export {
+  encryptMediaKey,
+  decryptMediaKey,
+  isEncryptedMediaKey,
+  getMediaKeyActiveKeyId,
+} from "./media-key.server.js";
+
+// Generic AEAD factory both of the above are built on — reach for this
+// directly to add a new "encrypt at rest under a rotating keyring" column.
+export { createAead, type Aead, type AeadOptions } from "./aead.server.js";
+
 // Lobby access control (identity + policy + magic-link lifecycle).
 // Composes with lobby-password.server.ts.
 export {
