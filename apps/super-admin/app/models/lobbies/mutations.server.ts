@@ -66,7 +66,12 @@ export async function updateLobbyCore(
 // =============================================================================
 
 export type LobbyAccessInput = {
-  accessPolicy: "PUBLIC" | "EMAIL_REQUIRED" | "INVITE_ONLY" | "DOMAIN_ALLOWLIST";
+  accessPolicy:
+    | "PUBLIC"
+    | "EMAIL_REQUIRED"
+    | "INVITE_ONLY"
+    | "DOMAIN_ALLOWLIST"
+    | "REQUEST_ACCESS";
   identityEmail: boolean;
   identityGoogle: boolean;
   passwordRequired: boolean;

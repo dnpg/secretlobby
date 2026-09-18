@@ -105,7 +105,8 @@ export async function action({ params, request }: Route.ActionArgs) {
       accessPolicy !== "PUBLIC" &&
       accessPolicy !== "EMAIL_REQUIRED" &&
       accessPolicy !== "INVITE_ONLY" &&
-      accessPolicy !== "DOMAIN_ALLOWLIST"
+      accessPolicy !== "DOMAIN_ALLOWLIST" &&
+      accessPolicy !== "REQUEST_ACCESS"
     ) {
       return { error: "Invalid access policy", intent };
     }
@@ -408,6 +409,7 @@ export default function LobbyConfig() {
                   { value: "EMAIL_REQUIRED", label: "Email required" },
                   { value: "INVITE_ONLY", label: "Invite only (LobbyUser list)" },
                   { value: "DOMAIN_ALLOWLIST", label: "Domain allowlist" },
+                  { value: "REQUEST_ACCESS", label: "Request access (visitor asks, admin approves)" },
                 ] as const
               ).map((opt) => (
                 <label key={opt.value} className="flex items-center gap-2 cursor-pointer">

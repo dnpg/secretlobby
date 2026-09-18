@@ -98,6 +98,18 @@ export const RATE_LIMIT_CONFIGS = {
     windowMs: 60 * 60 * 1000, // 1 hour
     keyPrefix: "rl:lobby-magic-link",
   } as RateLimitConfig,
+
+  /**
+   * Lobby access-request (accessPolicy = REQUEST_ACCESS): 5 per hour per
+   * IP. A successful submission emails the lobby's admins, so — like
+   * LOBBY_MAGIC_LINK — this also caps how much admin-inbox noise an
+   * attacker can generate by hammering the "request access" form.
+   */
+  LOBBY_ACCESS_REQUEST: {
+    maxAttempts: 5,
+    windowMs: 60 * 60 * 1000, // 1 hour
+    keyPrefix: "rl:lobby-access-request",
+  } as RateLimitConfig,
 } as const;
 
 // =============================================================================
