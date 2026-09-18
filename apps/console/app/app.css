@@ -252,6 +252,12 @@ textarea:focus-visible {
 /* Dark theme (default) */
 :root,
 [data-theme="dark"] {
+  /* Tell the browser which palette to style native UI with. Without this the
+     UA renders form controls for light mode, so an <input> that sets a dark
+     background but no text colour gets BLACK default text and the value is
+     invisible. It also fixes scrollbars, date/time pickers, the autofill
+     highlight and spinner arrows, none of which CSS can reach. */
+  color-scheme: dark;
   --color-bg-primary: #0a0a0a;
   --color-bg-secondary: #0f0f0f;
   --color-bg-tertiary: #1a1a1a;
@@ -276,6 +282,7 @@ textarea:focus-visible {
 
 /* Light theme */
 [data-theme="light"] {
+  color-scheme: light;
   --color-bg-primary: #fafafa;
   --color-bg-secondary: #ffffff;
   --color-bg-tertiary: #f4f4f5;
@@ -387,6 +394,22 @@ textarea:focus-visible {
   background-color: var(--color-bg-card);
   border: 1px solid var(--color-border);
   border-radius: 0.75rem;
+}
+
+/* Form controls inherit the app's font and text colour. Every input in this
+   codebase sets a themed background via utility classes but most do not set a
+   colour, and the UA default (`fieldtext`) is not inherited — that combination
+   is what made fields render as invisible black-on-dark text. */
+input,
+textarea,
+select {
+  color: var(--color-text-primary);
+  font: inherit;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--color-text-muted);
 }
 
 /* Input styling */

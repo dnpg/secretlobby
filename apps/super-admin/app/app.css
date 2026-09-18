@@ -17,6 +17,11 @@
 /* Dark theme (default) */
 :root,
 [data-theme="dark"] {
+  /* Tell the browser which palette to style native UI with. Without this the
+     UA styles form controls for light mode, so an <input> with a dark themed
+     background but no explicit colour renders black-on-dark and the value is
+     invisible. Also fixes scrollbars, date pickers and the autofill highlight. */
+  color-scheme: dark;
   --color-bg-primary: #0a0a0a;
   --color-bg-secondary: #0f0f0f;
   --color-bg-tertiary: #1a1a1a;
@@ -41,6 +46,7 @@
 
 /* Light theme */
 [data-theme="light"] {
+  color-scheme: light;
   --color-bg-primary: #fafafa;
   --color-bg-secondary: #ffffff;
   --color-bg-tertiary: #f4f4f5;
@@ -131,6 +137,21 @@
   background-color: var(--color-bg-card);
   border: 1px solid var(--color-border);
   border-radius: 0.75rem;
+}
+
+/* Form controls inherit the app's text colour. The UA default (`fieldtext`)
+   is not inherited, so a themed background without an explicit colour renders
+   as invisible black-on-dark text. */
+input,
+textarea,
+select {
+  color: var(--color-text-primary);
+  font: inherit;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--color-text-muted);
 }
 
 /* Input utility */
