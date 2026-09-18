@@ -84,7 +84,7 @@ const REASON_TOASTS: Record<string, string> = {
 };
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const { getSession, requireUserAuth } = await import("@secretlobby/auth");
+  const { getSession, requireUserAuth, getCsrfToken } = await import("@secretlobby/auth");
   const { decryptLobbyPassword } = await import("@secretlobby/auth/lobby-password");
   const {
     getLobbyAccessSettings,
@@ -103,7 +103,10 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     throw redirect("/lobbies");
   }
 
-  const lobby = await getLobbyAccessSettings(lobbyId);
+  const [lobby, csrfToken] = await Promise.all([
+    getLobbyAccessSettings(lobbyId),
+    getCsrfToken(request),
+  ]);
   if (!lobby || lobby.accountId !== accountId) {
     throw redirect("/lobbies");
   }
@@ -121,11 +124,13 @@ export async function loader({ request, params }: Route.LoaderArgs) {
       passwordValue: decryptLobbyPassword(lobby.password || ""),
       allowedDomains: lobby.allowedDomains,
     },
+    csrfToken,
   };
 }
 
 export async function action({ request, params }: Route.ActionArgs) {
   const { getSession, requireUserAuth } = await import("@secretlobby/auth");
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { getLobbyAccessSettings } = await import(
     "~/models/queries/lobby-access.server"
   );
@@ -136,6 +141,8 @@ export async function action({ request, params }: Route.ActionArgs) {
   const { createLogger, formatError } = await import("@secretlobby/logger/server");
 
   const logger = createLogger({ service: "console:lobby-access" });
+
+  await csrfProtect(request);
 
   const { session } = await getSession(request);
   requireUserAuth(session);
@@ -267,6 +274,7 @@ export default function LobbyAccessPage() {
         </p>
 
         <Form method="post" className="space-y-6">
+          <input type="hidden" name="_csrf" value={data.csrfToken} />
           <input type="hidden" name="intent" value="update-password" />
 
           <label className="flex items-start gap-3 cursor-pointer">
@@ -323,6 +331,7 @@ export default function LobbyAccessPage() {
         </p>
 
         <Form method="post" className="space-y-6">
+          <input type="hidden" name="_csrf" value={data.csrfToken} />
           <input type="hidden" name="intent" value="update-settings" />
           {accessPolicy === "EMAIL_REQUIRED" && (
             <input type="hidden" name="identityEmail" value="on" />

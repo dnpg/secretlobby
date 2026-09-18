@@ -27,7 +27,7 @@ export function meta({ data }: Route.MetaArgs) {
 }
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const { getSession, isAdmin } = await import("@secretlobby/auth");
+  const { getSession, isAdmin, getCsrfToken } = await import("@secretlobby/auth");
   const { getLobbySocialLinksSettings } = await import("~/lib/content.server");
   const { getLobbyById } = await import("~/models/queries/lobby.server");
 
@@ -46,17 +46,23 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     throw redirect("/lobbies");
   }
 
-  const socialLinks = await getLobbySocialLinksSettings(lobbyId);
-  return { socialLinks, lobbyName: lobby.name };
+  const [socialLinks, csrfToken] = await Promise.all([
+    getLobbySocialLinksSettings(lobbyId),
+    getCsrfToken(request),
+  ]);
+  return { socialLinks, lobbyName: lobby.name, csrfToken };
 }
 
 export async function action({ request, params }: Route.ActionArgs) {
   const { getSession, isAdmin } = await import("@secretlobby/auth");
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { updateLobbySocialLinksSettings, SOCIAL_PLATFORMS: platforms } = await import("~/lib/content.server");
   const { getLobbyById } = await import("~/models/queries/lobby.server");
   const { createLogger, formatError } = await import("@secretlobby/logger/server");
 
   const logger = createLogger({ service: "console:lobby-social" });
+
+  await csrfProtect(request);
 
   const { session } = await getSession(request);
   if (!isAdmin(session) || !session.currentAccountId) {
@@ -99,7 +105,7 @@ export async function action({ request, params }: Route.ActionArgs) {
 }
 
 export default function LobbySocialPage() {
-  const { socialLinks } = useLoaderData<typeof loader>();
+  const { socialLinks, csrfToken } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
@@ -121,6 +127,7 @@ export default function LobbySocialPage() {
         </p>
 
         <Form method="post" className="space-y-4">
+          <input type="hidden" name="_csrf" value={csrfToken} />
           {SOCIAL_PLATFORMS.map((platform) => (
             <div key={platform.id} className="flex items-center gap-4">
               <div className="w-32 text-sm font-medium">{platform.label}</div>

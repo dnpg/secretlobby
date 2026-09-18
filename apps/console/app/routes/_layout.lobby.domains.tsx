@@ -15,7 +15,7 @@ export function meta({ data }: Route.MetaArgs) {
 }
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const { getSession, requireUserAuth } = await import("@secretlobby/auth");
+  const { getSession, requireUserAuth, getCsrfToken } = await import("@secretlobby/auth");
   const { getLobbyById } = await import("~/models/queries/lobby.server");
   const { prisma } = await import("@secretlobby/db");
 
@@ -30,6 +30,8 @@ export async function loader({ request, params }: Route.LoaderArgs) {
 
   const lobby = await getLobbyById(lobbyId);
   if (!lobby || lobby.accountId !== accountId) throw redirect("/lobbies");
+
+  const csrfToken = await getCsrfToken(request);
 
   const domains = await prisma.domain.findMany({
     where: { accountId },
@@ -57,6 +59,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     lobby: { id: lobby.id, name: lobby.name, slug: lobby.slug },
     lobbyDomains,
     baseDomain,
+    csrfToken,
   };
 }
 
@@ -74,8 +77,11 @@ const SLUG_REGEX = /^[a-z0-9][a-z0-9-]*[a-z0-9]$|^[a-z0-9]{2,}$/;
 
 export async function action({ request, params }: Route.ActionArgs) {
   const { getSession, requireUserAuth } = await import("@secretlobby/auth");
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { getLobbyById } = await import("~/models/queries/lobby.server");
   const { prisma, checkSubdomainAvailable } = await import("@secretlobby/db");
+
+  await csrfProtect(request);
 
   const { session } = await getSession(request);
   requireUserAuth(session);
@@ -213,7 +219,7 @@ function CopyButton({ text }: { text: string }) {
 }
 
 export default function LobbyDomainsPage() {
-  const { lobby, lobbyDomains, baseDomain } = useLoaderData<typeof loader>();
+  const { lobby, lobbyDomains, baseDomain, csrfToken } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
@@ -263,6 +269,7 @@ export default function LobbyDomainsPage() {
 
         {isEditingSlug ? (
           <Form method="post" className="space-y-4">
+            <input type="hidden" name="_csrf" value={csrfToken} />
             <input type="hidden" name="intent" value="update-slug" />
 
             <div>
@@ -359,6 +366,7 @@ export default function LobbyDomainsPage() {
 
         {showAddDomain && (
           <Form method="post" className="mb-6 p-4 bg-theme-tertiary rounded-lg border border-theme space-y-4">
+            <input type="hidden" name="_csrf" value={csrfToken} />
             <input type="hidden" name="intent" value="add-domain" />
 
             <div>
@@ -423,6 +431,7 @@ export default function LobbyDomainsPage() {
                   <div className="flex items-center gap-2">
                     {domain.status === "PENDING" && (
                       <Form method="post">
+                        <input type="hidden" name="_csrf" value={csrfToken} />
                         <input type="hidden" name="intent" value="verify-domain" />
                         <input type="hidden" name="domainId" value={domain.id} />
                         <button
@@ -438,6 +447,7 @@ export default function LobbyDomainsPage() {
                     {confirmRemove === domain.id ? (
                       <div className="flex items-center gap-2">
                         <Form method="post">
+                          <input type="hidden" name="_csrf" value={csrfToken} />
                           <input type="hidden" name="intent" value="remove-domain" />
                           <input type="hidden" name="domainId" value={domain.id} />
                           <button

@@ -13,7 +13,7 @@ const VIEWPORT_WIDTHS: Record<ViewportSize, number> = {
 };
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const { getSession, requireUserAuth, generateDesignerToken } = await import("@secretlobby/auth");
+  const { getSession, requireUserAuth, generateDesignerToken, getCsrfToken } = await import("@secretlobby/auth");
   const { getLobbyById } = await import("~/models/queries/lobby.server");
   const { getAccountWithBasicInfo } = await import("~/models/queries/account.server");
 
@@ -54,6 +54,8 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   const lobbyToken = generateDesignerToken(lobbyId, accountId, "lobby");
   const loginToken = generateDesignerToken(lobbyId, accountId, "login");
 
+  const csrfToken = await getCsrfToken(request);
+
   return {
     lobby: {
       id: lobby.id,
@@ -66,12 +68,16 @@ export async function loader({ request, params }: Route.LoaderArgs) {
       lobby: lobbyToken,
       login: loginToken,
     },
+    csrfToken,
   };
 }
 
 export async function action({ request, params }: Route.ActionArgs) {
   const { getSession, requireUserAuth, generateDesignerToken } = await import("@secretlobby/auth");
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { getLobbyById } = await import("~/models/queries/lobby.server");
+
+  await csrfProtect(request);
 
   const { session } = await getSession(request);
   requireUserAuth(session);
@@ -155,7 +161,7 @@ function ChevronDownIcon() {
 }
 
 export default function DesignerPage() {
-  const { lobby, lobbyApiUrl, initialTokens } = useLoaderData<typeof loader>();
+  const { lobby, lobbyApiUrl, initialTokens, csrfToken } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
 
   const [viewport, setViewport] = useState<ViewportSize>("desktop");
@@ -199,12 +205,12 @@ export default function DesignerPage() {
     setPage(newPage);
     setIsPageDropdownOpen(false);
     // Request fresh token for the new page
-    fetcher.submit({ page: newPage }, { method: "post" });
+    fetcher.submit({ _csrf: csrfToken, page: newPage }, { method: "post" });
   };
 
   // Refresh iframe with fresh token
   const handleRefresh = () => {
-    fetcher.submit({ page }, { method: "post" });
+    fetcher.submit({ _csrf: csrfToken, page }, { method: "post" });
     // Force iframe reload after token is updated
     if (iframeRef.current) {
       iframeRef.current.src = iframeRef.current.src;

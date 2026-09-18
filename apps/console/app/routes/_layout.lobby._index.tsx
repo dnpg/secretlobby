@@ -9,7 +9,7 @@ export function meta({ data }: Route.MetaArgs) {
 }
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const { getSession, requireUserAuth } = await import("@secretlobby/auth");
+  const { getSession, requireUserAuth, getCsrfToken } = await import("@secretlobby/auth");
   const { getLobbyById } = await import("~/models/queries/lobby.server");
 
   const { session } = await getSession(request);
@@ -25,7 +25,10 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     throw redirect("/lobbies");
   }
 
-  const lobby = await getLobbyById(lobbyId);
+  const [lobby, csrfToken] = await Promise.all([
+    getLobbyById(lobbyId),
+    getCsrfToken(request),
+  ]);
   if (!lobby || lobby.accountId !== accountId) {
     throw redirect("/lobbies");
   }
@@ -39,16 +42,20 @@ export async function loader({ request, params }: Route.LoaderArgs) {
       seoTitle: lobby.seoTitle,
       seoDescription: lobby.seoDescription,
     },
+    csrfToken,
   };
 }
 
 export async function action({ request, params }: Route.ActionArgs) {
   const { getSession, requireUserAuth } = await import("@secretlobby/auth");
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { getLobbyById } = await import("~/models/queries/lobby.server");
   const { updateLobbyContent } = await import("~/models/mutations/lobby.server");
   const { createLogger, formatError } = await import("@secretlobby/logger/server");
 
   const logger = createLogger({ service: "console:lobby-content" });
+
+  await csrfProtect(request);
 
   const { session } = await getSession(request);
   requireUserAuth(session);
@@ -102,7 +109,7 @@ export async function action({ request, params }: Route.ActionArgs) {
 }
 
 export default function LobbyContentPage() {
-  const { lobby } = useLoaderData<typeof loader>();
+  const { lobby, csrfToken } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
@@ -117,6 +124,7 @@ export default function LobbyContentPage() {
       <section className="bg-theme-secondary rounded-xl p-6 border border-theme">
         <h2 className="text-lg font-semibold mb-4">Lobby Content</h2>
         <Form method="post" className="space-y-6">
+          <input type="hidden" name="_csrf" value={csrfToken} />
           <input type="hidden" name="intent" value="update-content" />
 
           <div>

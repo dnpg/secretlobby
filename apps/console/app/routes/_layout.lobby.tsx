@@ -14,7 +14,7 @@ function PageBuilderIcon() {
 }
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const { getSession, requireUserAuth, updateSession, generatePreviewToken } = await import("@secretlobby/auth");
+  const { getSession, requireUserAuth, updateSession, generatePreviewToken, getCsrfToken } = await import("@secretlobby/auth");
   const { getLobbyById } = await import("~/models/queries/lobby.server");
   const { getAccountWithBasicInfo } = await import("~/models/queries/account.server");
 
@@ -72,6 +72,8 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     lobbyUrl += `?preview=${previewToken}`;
   }
 
+  const csrfToken = await getCsrfToken(request);
+
   return {
     lobby: {
       id: lobby.id,
@@ -83,16 +85,20 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     },
     lobbyUrl,
     baseDomain,
+    csrfToken,
   };
 }
 
 export async function action({ request, params }: Route.ActionArgs) {
   const { getSession, requireUserAuth } = await import("@secretlobby/auth");
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { getLobbyById } = await import("~/models/queries/lobby.server");
   const { updateLobby, toggleLobbyStar } = await import("~/models/mutations/lobby.server");
   const { createLogger, formatError } = await import("@secretlobby/logger/server");
 
   const logger = createLogger({ service: "console:lobby" });
+
+  await csrfProtect(request);
 
   const { session } = await getSession(request);
   requireUserAuth(session);
@@ -162,7 +168,7 @@ function EyeIcon() {
 }
 
 export default function LobbyLayout() {
-  const { lobby, lobbyUrl, baseDomain } = useLoaderData<typeof loader>();
+  const { lobby, lobbyUrl, baseDomain, csrfToken } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
@@ -184,6 +190,7 @@ export default function LobbyLayout() {
           <div className="flex items-center gap-3 flex-wrap">
             <h1 className="text-2xl font-bold">{lobby.title || lobby.name}</h1>
             <Form method="post">
+              <input type="hidden" name="_csrf" value={csrfToken} />
               <input type="hidden" name="intent" value="toggle-star" />
               <button
                 type="submit"
@@ -262,6 +269,7 @@ export default function LobbyLayout() {
 
           {/* Publish / Unpublish Button */}
           <Form method="post">
+            <input type="hidden" name="_csrf" value={csrfToken} />
             {lobby.isPublished ? (
               <>
                 <input type="hidden" name="intent" value="unpublish" />
