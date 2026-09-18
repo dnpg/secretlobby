@@ -7,10 +7,11 @@ const logger = createLogger({ service: "super-admin:security-mutations" });
  * Clear in-memory rate limits across all lobby apps
  */
 async function clearInMemoryRateLimitsRemotely(ipAddress: string) {
-  const { clearInMemoryRateLimitsForIP } = await import("@secretlobby/auth/rate-limit");
+  const { clearRateLimitsForIP } = await import("@secretlobby/auth/rate-limit");
 
-  // 1. Clear in-memory for super-admin app (this process)
-  clearInMemoryRateLimitsForIP(ipAddress);
+  // 1. Clear for super-admin app (this process) — and Redis, which every app
+  //    shares, so this is the part that actually unblocks the IP platform-wide.
+  await clearRateLimitsForIP(ipAddress);
 
   // 2. Clear in-memory for all lobby apps by calling their API
   try {
@@ -20,7 +21,14 @@ async function clearInMemoryRateLimitsRemotely(ipAddress: string) {
         ? `https://${process.env.CORE_DOMAIN}`
         : `http://localhost:3002`);
 
-    const adminSecret = process.env.ADMIN_API_SECRET || "dev-secret-token";
+    const adminSecret = process.env.ADMIN_API_SECRET;
+    if (!adminSecret) {
+      logger.warn(
+        { ipAddress },
+        "ADMIN_API_SECRET is not set; skipping the lobby in-memory clear. Redis was still cleared above.",
+      );
+      return;
+    }
 
     logger.info({ ipAddress, lobbyUrl }, "Attempting to clear lobby in-memory rate limits");
 
