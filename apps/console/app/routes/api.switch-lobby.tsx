@@ -3,17 +3,12 @@ import type { Route } from "./+types/api.switch-lobby";
 export async function action({ request }: Route.ActionArgs) {
   const { getSession, updateSession, requireUserAuth } = await import("@secretlobby/auth");
   const { csrfProtect } = await import("@secretlobby/auth/csrf");
-  const { getLobbyById } = await import("~/models/queries/lobby.server");
+  const { resolveLobbyPermissions } = await import("@secretlobby/auth/lobby-permissions");
 
   await csrfProtect(request);
 
   const { session } = await getSession(request);
   requireUserAuth(session);
-
-  const accountId = session.currentAccountId;
-  if (!accountId) {
-    return Response.json({ error: "Not authenticated" }, { status: 401 });
-  }
 
   const formData = await request.formData();
   const intent = formData.get("intent");
@@ -23,9 +18,10 @@ export async function action({ request }: Route.ActionArgs) {
     return Response.json({ error: "Invalid request" }, { status: 400 });
   }
 
-  // Verify lobby belongs to account
-  const lobby = await getLobbyById(lobbyId);
-  if (!lobby || lobby.accountId !== accountId) {
+  // Verify the caller may view this lobby (account membership or per-lobby
+  // team membership — not just "belongs to the current account").
+  const { lobby, permissions } = await resolveLobbyPermissions(session, lobbyId);
+  if (!lobby || !permissions.canViewLobby) {
     return Response.json({ error: "Lobby not found" }, { status: 404 });
   }
 

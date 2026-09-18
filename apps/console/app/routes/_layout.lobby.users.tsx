@@ -35,21 +35,19 @@ function csvEscape(v: string | number | null | undefined): string {
 }
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const { getSession, requireUserAuth } = await import("@secretlobby/auth");
+  const { requireLobbyPermission } = await import("@secretlobby/auth/lobby-permissions");
   const { getLobbyById } = await import("~/models/queries/lobby.server");
   const { prisma } = await import("@secretlobby/db");
 
-  const { session } = await getSession(request);
-  requireUserAuth(session);
+  const { lobby: lobbySummary } = await requireLobbyPermission(
+    request,
+    params.lobbyId,
+    "canViewLobby",
+  );
 
-  const accountId = session.currentAccountId;
-  if (!accountId) throw redirect("/login");
-
-  const { lobbyId } = params;
-  if (!lobbyId) throw redirect("/lobbies");
-
-  const lobby = await getLobbyById(lobbyId);
-  if (!lobby || lobby.accountId !== accountId) throw redirect("/lobbies");
+  const lobby = await getLobbyById(lobbySummary.id);
+  if (!lobby) throw redirect("/lobbies");
+  const lobbyId = lobby.id;
 
   const url = new URL(request.url);
   const format = url.searchParams.get("format") || "";

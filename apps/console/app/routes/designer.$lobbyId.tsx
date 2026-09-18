@@ -13,36 +13,33 @@ const VIEWPORT_WIDTHS: Record<ViewportSize, number> = {
 };
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const { getSession, requireUserAuth, generateDesignerToken, getCsrfToken } = await import("@secretlobby/auth");
+  const { generateDesignerToken, getCsrfToken } = await import("@secretlobby/auth");
+  const { requireLobbyPermission } = await import("@secretlobby/auth/lobby-permissions");
   const { getLobbyById } = await import("~/models/queries/lobby.server");
   const { getAccountWithBasicInfo } = await import("~/models/queries/account.server");
 
-  const { session } = await getSession(request);
-  requireUserAuth(session);
-
-  const accountId = session.currentAccountId;
-  if (!accountId) {
-    throw redirect("/login");
-  }
-
-  const { lobbyId } = params;
-  if (!lobbyId) {
-    throw redirect("/lobbies");
-  }
+  const { lobby: lobbySummary } = await requireLobbyPermission(
+    request,
+    params.lobbyId,
+    "canEditDesign",
+  );
 
   // Fetch the lobby and account info
   const [lobby, account] = await Promise.all([
-    getLobbyById(lobbyId),
-    getAccountWithBasicInfo(accountId),
+    getLobbyById(lobbySummary.id),
+    getAccountWithBasicInfo(lobbySummary.accountId),
   ]);
 
-  if (!lobby || lobby.accountId !== accountId) {
+  if (!lobby) {
     throw redirect("/lobbies");
   }
 
   if (!account) {
     throw redirect("/login");
   }
+
+  const lobbyId = lobby.id;
+  const accountId = lobby.accountId;
 
   // Build lobby preview URL using account subdomain
   const baseDomain = process.env.CORE_DOMAIN || "secretlobby.co";
@@ -73,30 +70,17 @@ export async function loader({ request, params }: Route.LoaderArgs) {
 }
 
 export async function action({ request, params }: Route.ActionArgs) {
-  const { getSession, requireUserAuth, generateDesignerToken } = await import("@secretlobby/auth");
+  const { generateDesignerToken } = await import("@secretlobby/auth");
+  const { requireLobbyPermission } = await import("@secretlobby/auth/lobby-permissions");
   const { csrfProtect } = await import("@secretlobby/auth/csrf");
-  const { getLobbyById } = await import("~/models/queries/lobby.server");
 
   await csrfProtect(request);
 
-  const { session } = await getSession(request);
-  requireUserAuth(session);
-
-  const accountId = session.currentAccountId;
-  if (!accountId) {
-    return { error: "Not authenticated" };
-  }
-
-  const { lobbyId } = params;
-  if (!lobbyId) {
-    return { error: "Lobby ID required" };
-  }
-
-  // Verify lobby belongs to account
-  const lobby = await getLobbyById(lobbyId);
-  if (!lobby || lobby.accountId !== accountId) {
-    return { error: "Lobby not found" };
-  }
+  const { lobby } = await requireLobbyPermission(
+    request,
+    params.lobbyId,
+    "canEditDesign",
+  );
 
   const formData = await request.formData();
   const page = formData.get("page") as "lobby" | "login";
@@ -106,7 +90,7 @@ export async function action({ request, params }: Route.ActionArgs) {
   }
 
   // Generate fresh designer token
-  const token = generateDesignerToken(lobbyId, accountId, page);
+  const token = generateDesignerToken(lobby.id, lobby.accountId, page);
 
   return { token, page };
 }

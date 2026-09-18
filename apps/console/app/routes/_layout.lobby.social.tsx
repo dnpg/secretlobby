@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Form, useLoaderData, useActionData, useNavigation, redirect } from "react-router";
+import { Form, useLoaderData, useActionData, useNavigation } from "react-router";
 import type { Route } from "./+types/_layout.lobby.social";
 import { cn } from "@secretlobby/ui";
 import { toast } from "sonner";
@@ -27,57 +27,39 @@ export function meta({ data }: Route.MetaArgs) {
 }
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const { getSession, isAdmin, getCsrfToken } = await import("@secretlobby/auth");
+  const { getCsrfToken } = await import("@secretlobby/auth");
+  const { requireLobbyPermission } = await import("@secretlobby/auth/lobby-permissions");
   const { getLobbySocialLinksSettings } = await import("~/lib/content.server");
-  const { getLobbyById } = await import("~/models/queries/lobby.server");
 
-  const { session } = await getSession(request);
-  if (!isAdmin(session) || !session.currentAccountId) {
-    throw redirect("/login");
-  }
-
-  const { lobbyId } = params;
-  if (!lobbyId) {
-    throw redirect("/lobbies");
-  }
-
-  const lobby = await getLobbyById(lobbyId);
-  if (!lobby || lobby.accountId !== session.currentAccountId) {
-    throw redirect("/lobbies");
-  }
+  const { lobby, permissions } = await requireLobbyPermission(
+    request,
+    params.lobbyId,
+    "canViewLobby",
+  );
 
   const [socialLinks, csrfToken] = await Promise.all([
-    getLobbySocialLinksSettings(lobbyId),
+    getLobbySocialLinksSettings(lobby.id),
     getCsrfToken(request),
   ]);
-  return { socialLinks, lobbyName: lobby.name, csrfToken };
+  return { socialLinks, lobbyName: lobby.name, csrfToken, permissions };
 }
 
 export async function action({ request, params }: Route.ActionArgs) {
-  const { getSession, isAdmin } = await import("@secretlobby/auth");
+  const { requireLobbyPermission } = await import("@secretlobby/auth/lobby-permissions");
   const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { updateLobbySocialLinksSettings, SOCIAL_PLATFORMS: platforms } = await import("~/lib/content.server");
-  const { getLobbyById } = await import("~/models/queries/lobby.server");
   const { createLogger, formatError } = await import("@secretlobby/logger/server");
 
   const logger = createLogger({ service: "console:lobby-social" });
 
   await csrfProtect(request);
 
-  const { session } = await getSession(request);
-  if (!isAdmin(session) || !session.currentAccountId) {
-    return { error: "Unauthorized" };
-  }
-
-  const { lobbyId } = params;
-  if (!lobbyId) {
-    return { error: "Lobby ID required" };
-  }
-
-  const lobby = await getLobbyById(lobbyId);
-  if (!lobby || lobby.accountId !== session.currentAccountId) {
-    return { error: "Lobby not found" };
-  }
+  const { lobby } = await requireLobbyPermission(
+    request,
+    params.lobbyId,
+    "canEditSettings",
+  );
+  const lobbyId = lobby.id;
 
   const formData = await request.formData();
 
@@ -105,10 +87,11 @@ export async function action({ request, params }: Route.ActionArgs) {
 }
 
 export default function LobbySocialPage() {
-  const { socialLinks, csrfToken } = useLoaderData<typeof loader>();
+  const { socialLinks, csrfToken, permissions } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
+  const canEditSettings = permissions.canEditSettings;
 
   useEffect(() => {
     if (actionData?.success) toast.success(actionData.success);
@@ -128,6 +111,7 @@ export default function LobbySocialPage() {
 
         <Form method="post" className="space-y-4">
           <input type="hidden" name="_csrf" value={csrfToken} />
+          <fieldset disabled={!canEditSettings} className="space-y-4 contents">
           {SOCIAL_PLATFORMS.map((platform) => (
             <div key={platform.id} className="flex items-center gap-4">
               <div className="w-32 text-sm font-medium">{platform.label}</div>
@@ -140,14 +124,17 @@ export default function LobbySocialPage() {
               />
             </div>
           ))}
+          </fieldset>
 
-          <button
-            type="submit"
-            disabled={isSubmitting}
-            className={cn("px-6 py-2 btn-primary rounded-lg transition disabled:opacity-50 mt-4", isSubmitting ? "cursor-not-allowed" : "cursor-pointer")}
-          >
-            {isSubmitting ? "Saving..." : "Save Social Links"}
-          </button>
+          {canEditSettings && (
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className={cn("px-6 py-2 btn-primary rounded-lg transition disabled:opacity-50 mt-4", isSubmitting ? "cursor-not-allowed" : "cursor-pointer")}
+            >
+              {isSubmitting ? "Saving..." : "Save Social Links"}
+            </button>
+          )}
         </Form>
       </section>
     </div>
