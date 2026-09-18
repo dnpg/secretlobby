@@ -14,8 +14,14 @@ import { ColorModeProvider, ImageTransformProvider, type UserColorMode } from "@
 import { Toaster } from "sonner";
 import { prisma } from "@secretlobby/db";
 import { getPublicUrl } from "@secretlobby/storage";
+import { securityHeaders } from "~/lib/security-headers.server";
 
 const GA_ID_RE = /^G[T]?-[A-Z0-9]+$/i;
+
+// Applies to every route in this app that doesn't export its own `headers()`.
+export function headers() {
+  return securityHeaders();
+}
 
 export const links: Route.LinksFunction = () => [
   { rel: "preconnect", href: "https://fonts.googleapis.com" },
