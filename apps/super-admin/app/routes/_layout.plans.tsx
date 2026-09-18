@@ -2,20 +2,30 @@ import { useState } from "react";
 import { useLoaderData, useFetcher } from "react-router";
 import type { Route } from "./+types/_layout.plans";
 import { prisma } from "@secretlobby/db";
+import { requireAdminSession } from "~/lib/auth.server";
 
 export function meta() {
   return [{ title: "Subscription Plans - Super Admin" }];
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
+  await requireAdminSession(request);
+  const { getCsrfToken } = await import("@secretlobby/auth");
+
   const plans = await prisma.subscriptionPlan.findMany({
     orderBy: { position: "asc" },
   });
 
-  return { plans };
+  const csrfToken = await getCsrfToken(request);
+
+  return { plans, csrfToken };
 }
 
 export async function action({ request }: Route.ActionArgs) {
+  await requireAdminSession(request);
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
+  await csrfProtect(request);
+
   const formData = await request.formData();
   const intent = formData.get("intent");
 
@@ -227,7 +237,7 @@ interface Plan {
 }
 
 export default function PlansPage() {
-  const { plans } = useLoaderData<typeof loader>();
+  const { plans, csrfToken } = useLoaderData<typeof loader>();
   const fetcher = useFetcher();
   const [editingPlan, setEditingPlan] = useState<Plan | null>(null);
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -308,6 +318,7 @@ export default function PlansPage() {
               <fetcher.Form method="post" className="flex-1">
                 <input type="hidden" name="intent" value="delete" />
                 <input type="hidden" name="id" value={plan.id} />
+                <input type="hidden" name="_csrf" value={csrfToken} />
                 <button
                   type="submit"
                   onClick={(e) => {
@@ -325,6 +336,7 @@ export default function PlansPage() {
               <fetcher.Form method="post" className="mt-2">
                 <input type="hidden" name="intent" value="sync-stripe" />
                 <input type="hidden" name="id" value={plan.id} />
+                <input type="hidden" name="_csrf" value={csrfToken} />
                 <button
                   type="submit"
                   className="w-full px-3 py-2 text-xs bg-blue-900/40 hover:bg-blue-800/40 text-blue-300 rounded-lg transition cursor-pointer"
@@ -363,6 +375,7 @@ export default function PlansPage() {
               }}
             >
               <input type="hidden" name="intent" value="create" />
+              <input type="hidden" name="_csrf" value={csrfToken} />
 
               <div className="grid grid-cols-2 gap-4 mb-4">
                 <div>
@@ -568,6 +581,7 @@ export default function PlansPage() {
             >
               <input type="hidden" name="intent" value="update" />
               <input type="hidden" name="id" value={editingPlan.id} />
+              <input type="hidden" name="_csrf" value={csrfToken} />
 
               <div className="grid grid-cols-2 gap-4 mb-4">
                 <div>

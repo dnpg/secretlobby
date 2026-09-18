@@ -47,11 +47,20 @@ async function loadSuperAdminEnv() {
 
 export async function action({ request }: Route.ActionArgs) {
   const { csrfProtect } = await import("@secretlobby/auth/csrf");
+  const { checkRateLimit, createRateLimitResponse, RATE_LIMIT_CONFIGS, resetRateLimit } = await import(
+    "@secretlobby/auth/rate-limit"
+  );
 
   await loadSuperAdminEnv();
 
   // Verify CSRF token (uses HMAC validation - no session needed)
   await csrfProtect(request);
+
+  // Check rate limit before processing
+  const rateLimitResult = await checkRateLimit(request, RATE_LIMIT_CONFIGS.LOGIN);
+  if (!rateLimitResult.allowed) {
+    return createRateLimitResponse(rateLimitResult);
+  }
 
   const formData = await request.formData();
   const email = formData.get("email");
@@ -104,6 +113,9 @@ export async function action({ request }: Route.ActionArgs) {
         "This account does not have Super Admin access. Set SUPER_ADMIN_EMAIL and SUPER_ADMIN_PASSWORD in your .env, then run: pnpm db:create-super-admin",
     };
   }
+
+  // Reset rate limit on successful login
+  await resetRateLimit(request, RATE_LIMIT_CONFIGS.LOGIN);
 
   return createSessionResponse(
     {

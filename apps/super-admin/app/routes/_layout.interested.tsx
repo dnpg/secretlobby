@@ -35,6 +35,9 @@ export async function loader({ request }: Route.LoaderArgs) {
     getInvitationStats(),
   ]);
 
+  const { getCsrfToken } = await import("@secretlobby/auth");
+  const csrfToken = await getCsrfToken(request);
+
   return {
     interested: data.interested,
     pagination: data.pagination,
@@ -42,15 +45,18 @@ export async function loader({ request }: Route.LoaderArgs) {
     filter,
     page,
     pageSize,
+    csrfToken,
   };
 }
 
 export async function action({ request }: Route.ActionArgs) {
   const { getSession, requireAdminRole } = await import("@secretlobby/auth");
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { createInvitation } = await import("~/models/invitations/mutations.server");
 
   const { session } = await getSession(request);
   requireAdminRole(session);
+  await csrfProtect(request);
 
   const formData = await request.formData();
   const intent = formData.get("intent");
@@ -89,7 +95,7 @@ export async function action({ request }: Route.ActionArgs) {
 type InterestedRow = Awaited<ReturnType<typeof loader>>["interested"][number];
 
 export default function InterestedPage() {
-  const { interested, pagination, stats, filter, page, pageSize } =
+  const { interested, pagination, stats, filter, page, pageSize, csrfToken } =
     useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
@@ -152,12 +158,12 @@ export default function InterestedPage() {
         header: "Actions",
         cell: (info) => {
           const person = info.row.original;
-          return <ActionCell person={person} isSubmitting={isSubmitting} />;
+          return <ActionCell person={person} isSubmitting={isSubmitting} csrfToken={csrfToken} />;
         },
         enableSorting: false,
       },
     ],
-    [isSubmitting],
+    [isSubmitting, csrfToken],
   );
 
   return (
@@ -227,9 +233,11 @@ export default function InterestedPage() {
 function ActionCell({
   person,
   isSubmitting,
+  csrfToken,
 }: {
   person: InterestedRow;
   isSubmitting: boolean;
+  csrfToken: string;
 }) {
   if (!person.inviteSentAt && !person.convertedAt) {
     return (
@@ -237,6 +245,7 @@ function ActionCell({
         <input type="hidden" name="intent" value="send-invite" />
         <input type="hidden" name="email" value={person.email} />
         <input type="hidden" name="interestedPersonId" value={person.id} />
+        <input type="hidden" name="_csrf" value={csrfToken} />
         <button
           type="submit"
           disabled={isSubmitting}
@@ -256,6 +265,7 @@ function ActionCell({
           <Form method="post" className="inline">
             <input type="hidden" name="intent" value="resend-invite" />
             <input type="hidden" name="invitationId" value={person.invitation.id} />
+            <input type="hidden" name="_csrf" value={csrfToken} />
             <button
               type="submit"
               disabled={isSubmitting}

@@ -1,10 +1,10 @@
-import { useFetcher, redirect } from "react-router";
+import { useFetcher } from "react-router";
 import { useEffect } from "react";
 import { toast } from "sonner";
 import { prisma } from "@secretlobby/db";
 // Type-only: importing Prisma as a value pulls the client into the browser bundle.
 import type { Prisma } from "@secretlobby/db";
-import { getSession, requireUserAuth, isAdmin } from "@secretlobby/auth";
+import { requireAdminSession } from "~/lib/auth.server";
 import type { Route } from "./+types/_layout.maintenance";
 
 export function meta() {
@@ -19,24 +19,6 @@ const PASSWORD_BATCH = 200;
 const HLS_BATCH = 3;
 
 const ENC_PREFIX = "enc:v1:";
-
-// React Router does not run the parent `_layout` loader for a child route's
-// action request, so this route authorizes every request itself.
-async function requireAdminSession(request: Request) {
-  const { session } = await getSession(request);
-
-  try {
-    requireUserAuth(session, "/login");
-  } catch {
-    throw redirect("/login");
-  }
-
-  if (!isAdmin(session)) {
-    throw redirect("/login");
-  }
-
-  return session;
-}
 
 async function readPasswordStatus() {
   const { getActiveKeyId } = await import("@secretlobby/auth/lobby-password");
@@ -80,6 +62,7 @@ async function readPasswordStatus() {
 
 export async function loader({ request }: Route.LoaderArgs) {
   await requireAdminSession(request);
+  const { getCsrfToken } = await import("@secretlobby/auth");
 
   const [passwords, tracksTotal, tracksPending] = await Promise.all([
     readPasswordStatus(),
@@ -87,10 +70,13 @@ export async function loader({ request }: Route.LoaderArgs) {
     prisma.track.count({ where: { hlsReady: false } }),
   ]);
 
+  const csrfToken = await getCsrfToken(request);
+
   return {
     passwords,
     hls: { total: tracksTotal, pending: tracksPending },
     batchSizes: { passwords: PASSWORD_BATCH, hls: HLS_BATCH },
+    csrfToken,
   };
 }
 
@@ -115,6 +101,8 @@ async function recordRun(
 
 export async function action({ request }: Route.ActionArgs) {
   const session = await requireAdminSession(request);
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
+  await csrfProtect(request);
   const userId = session.userId ?? null;
 
   const formData = await request.formData();
@@ -312,7 +300,7 @@ function JobResult({ data }: { data: { ok: boolean; message: string; details?: s
 }
 
 export default function MaintenancePage({ loaderData }: Route.ComponentProps) {
-  const { passwords, hls, batchSizes } = loaderData;
+  const { passwords, hls, batchSizes, csrfToken } = loaderData;
   const passwordFetcher = useFetcher<typeof action>();
   const hlsFetcher = useFetcher<typeof action>();
 
@@ -378,6 +366,7 @@ export default function MaintenancePage({ loaderData }: Route.ComponentProps) {
             <div className="mt-5 flex items-center gap-3">
               <passwordFetcher.Form method="post">
                 <input type="hidden" name="intent" value="encrypt-passwords" />
+                <input type="hidden" name="_csrf" value={csrfToken} />
                 <button
                   type="submit"
                   disabled={isEncrypting || passwordsPending === 0}
@@ -423,6 +412,7 @@ export default function MaintenancePage({ loaderData }: Route.ComponentProps) {
         <div className="mt-5 flex items-center gap-3">
           <hlsFetcher.Form method="post">
             <input type="hidden" name="intent" value="backfill-hls" />
+            <input type="hidden" name="_csrf" value={csrfToken} />
             <button
               type="submit"
               disabled={isConverting || hls.pending === 0}

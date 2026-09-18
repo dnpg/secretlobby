@@ -9,7 +9,12 @@ export function meta() {
 export async function loader({ request }: Route.LoaderArgs) {
   const domains = await prisma.domain.findMany({
     orderBy: { createdAt: "desc" },
-    include: {
+    select: {
+      id: true,
+      domain: true,
+      status: true,
+      sslEnabled: true,
+      verifiedAt: true,
       account: {
         select: { name: true, slug: true },
       },

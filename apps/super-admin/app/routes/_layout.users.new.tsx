@@ -5,21 +5,28 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { PASSWORD_REQUIREMENTS, checkPasswordRequirements } from "@secretlobby/auth/requirements";
 import { cn } from "@secretlobby/ui";
+import { requireAdminSession } from "~/lib/auth.server";
 
 export function meta() {
   return [{ title: "New User - Super Admin" }];
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
+  await requireAdminSession(request);
   const { prisma } = await import("@secretlobby/db");
+  const { getCsrfToken } = await import("@secretlobby/auth");
   const accounts = await prisma.account.findMany({
     orderBy: { name: "asc" },
     select: { id: true, name: true, slug: true },
   });
-  return { accounts };
+  const csrfToken = await getCsrfToken(request);
+  return { accounts, csrfToken };
 }
 
 export async function action({ request }: Route.ActionArgs) {
+  await requireAdminSession(request);
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
+  await csrfProtect(request);
   const { createUserAdmin } = await import("~/models/users/mutations.server");
   const formData = await request.formData();
   const intent = formData.get("intent");
@@ -85,7 +92,7 @@ function PasswordRequirementsList({ password }: { password: string }) {
 }
 
 export default function NewUserPage() {
-  const { accounts } = useLoaderData<typeof loader>();
+  const { accounts, csrfToken } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
@@ -155,6 +162,7 @@ export default function NewUserPage() {
     <div className="max-w-xl">
       <Form method="post">
         <input type="hidden" name="intent" value="create" />
+        <input type="hidden" name="_csrf" value={csrfToken} />
         <div className="space-y-6 bg-theme-secondary rounded-xl border border-theme p-6">
           <h3 className="text-lg font-semibold text-theme-primary">Create user</h3>
 

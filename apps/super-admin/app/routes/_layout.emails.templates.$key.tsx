@@ -130,6 +130,9 @@ export async function loader({ request, params }: Route.LoaderArgs) {
 
   const consoleUrl = process.env.CONSOLE_URL ?? "https://console.secretlobby.co";
 
+  const { getCsrfToken } = await import("@secretlobby/auth");
+  const csrfToken = await getCsrfToken(request);
+
   return {
     template,
     elements: {
@@ -139,16 +142,19 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     defaultSubject: DEFAULT_EMAIL_SUBJECTS[key as keyof typeof DEFAULT_EMAIL_SUBJECTS] ?? "",
     defaultBodyHtml: defaultBodies[key] ?? "",
     consoleUrl,
+    csrfToken,
   };
 }
 
 export async function action({ request, params }: Route.ActionArgs) {
   const { getSession, requireAdminRole } = await import("@secretlobby/auth");
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { prisma } = await import("@secretlobby/db");
   const { sendMail } = await import("@secretlobby/email");
 
   const { session } = await getSession(request);
   requireAdminRole(session);
+  await csrfProtect(request);
 
   const key = params.key;
   if (!key) return { error: "Missing key" };
@@ -201,7 +207,7 @@ export async function action({ request, params }: Route.ActionArgs) {
 }
 
 export default function EditTemplatePage() {
-  const { template, elements, defaultSubject, defaultBodyHtml, consoleUrl } = useLoaderData<typeof loader>();
+  const { template, elements, defaultSubject, defaultBodyHtml, consoleUrl, csrfToken } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
@@ -257,6 +263,7 @@ export default function EditTemplatePage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <Form method="post" className="space-y-6">
+          <input type="hidden" name="_csrf" value={csrfToken} />
           <div className="card p-6">
             <label className="block text-sm font-medium text-theme-secondary mb-2">Subject line</label>
             <input
@@ -375,6 +382,7 @@ export default function EditTemplatePage() {
               <input type="hidden" name="subject" value={subject} />
               <input type="hidden" name="bodyHtml" value={bodyHtml} />
               <input type="hidden" name="previewVars" value={JSON.stringify(previewVars)} />
+              <input type="hidden" name="_csrf" value={csrfToken} />
               <button
                 type="submit"
                 disabled={isSendingPreview}

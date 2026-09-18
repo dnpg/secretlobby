@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { Form, Link, redirect, useActionData, useLoaderData, useNavigation } from "react-router";
+import { Form, Link, useActionData, useLoaderData, useNavigation } from "react-router";
 import type { Route } from "./+types/_layout.accounts.$accountId.lobbies.$lobbyId";
 import { prisma } from "@secretlobby/db";
-import { getSession, requireUserAuth, isAdmin } from "@secretlobby/auth";
+import { requireAdminSession } from "~/lib/auth.server";
 import { decryptLobbyPassword } from "@secretlobby/auth/lobby-password";
 import { cn } from "@secretlobby/ui";
 import { toast } from "sonner";
@@ -10,25 +10,6 @@ import { toast } from "sonner";
 export function meta({ data }: Route.MetaArgs) {
   const lobby = data?.lobby;
   return [{ title: lobby ? `${lobby.name} – Lobby Config – Super Admin` : "Lobby Config – Super Admin" }];
-}
-
-// React Router does not run the parent `_layout` loader for a child route's
-// action request, so this route authorizes every request itself rather than
-// inheriting the layout guard.
-async function requireAdminSession(request: Request) {
-  const { session } = await getSession(request);
-
-  try {
-    requireUserAuth(session, "/login");
-  } catch {
-    throw redirect("/login");
-  }
-
-  if (!isAdmin(session)) {
-    throw redirect("/login");
-  }
-
-  return session;
 }
 
 export async function loader({ params, request }: Route.LoaderArgs) {

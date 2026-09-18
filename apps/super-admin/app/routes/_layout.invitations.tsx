@@ -27,23 +27,29 @@ export async function loader({ request }: Route.LoaderArgs) {
 
   const consoleUrl = process.env.CONSOLE_URL || "https://console.secretlobby.co";
 
+  const { getCsrfToken } = await import("@secretlobby/auth");
+  const csrfToken = await getCsrfToken(request);
+
   return {
     invitations: data.invitations,
     pagination: data.pagination,
     stats: stats.invitations,
     filter,
     consoleUrl,
+    csrfToken,
   };
 }
 
 export async function action({ request }: Route.ActionArgs) {
   const { getSession, requireAdminRole } = await import("@secretlobby/auth");
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { createInvitation, resendInvitation, revokeInvitation } = await import(
     "~/models/invitations/mutations.server"
   );
 
   const { session } = await getSession(request);
   requireAdminRole(session);
+  await csrfProtect(request);
 
   const formData = await request.formData();
   const intent = formData.get("intent");
@@ -84,7 +90,7 @@ export async function action({ request }: Route.ActionArgs) {
 }
 
 export default function InvitationsPage() {
-  const { invitations, pagination, stats, filter, consoleUrl } = useLoaderData<typeof loader>();
+  const { invitations, pagination, stats, filter, consoleUrl, csrfToken } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
@@ -170,6 +176,7 @@ export default function InvitationsPage() {
             <h3 className="text-xl font-semibold mb-4">Create New Invitation</h3>
             <Form method="post" className="space-y-4">
               <input type="hidden" name="intent" value="create" />
+              <input type="hidden" name="_csrf" value={csrfToken} />
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-theme-secondary mb-2">
@@ -292,6 +299,7 @@ export default function InvitationsPage() {
                                 <Form method="post" className="inline">
                                   <input type="hidden" name="intent" value="resend" />
                                   <input type="hidden" name="id" value={invitation.id} />
+                                  <input type="hidden" name="_csrf" value={csrfToken} />
                                   <button
                                     type="submit"
                                     disabled={isSubmitting}
@@ -303,6 +311,7 @@ export default function InvitationsPage() {
                                 <Form method="post" className="inline">
                                   <input type="hidden" name="intent" value="revoke" />
                                   <input type="hidden" name="id" value={invitation.id} />
+                                  <input type="hidden" name="_csrf" value={csrfToken} />
                                   <button
                                     type="submit"
                                     disabled={isSubmitting}
@@ -320,6 +329,7 @@ export default function InvitationsPage() {
                               <Form method="post" className="inline">
                                 <input type="hidden" name="intent" value="resend" />
                                 <input type="hidden" name="id" value={invitation.id} />
+                                <input type="hidden" name="_csrf" value={csrfToken} />
                                 <button
                                   type="submit"
                                   disabled={isSubmitting}
