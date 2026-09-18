@@ -64,6 +64,7 @@ import {
   TrashIcon,
 } from "../icons";
 import { LoginPageSettingsPanel } from "./LoginPageSettingsPanel";
+import { Palette } from "./Palette";
 import { SettingsOverlay } from "./SettingsOverlay";
 import { ThemeOverlay } from "./ThemeOverlay";
 
@@ -139,6 +140,14 @@ function LayersRail({
   const { state, dispatch } = usePageBuilder();
   const { sections, selection, mode } = state;
   const isPreview = mode === "preview";
+  // Rail-local tab: "layers" is the existing sections/columns/blocks
+  // navigator (and, when something is selected, the SettingsOverlay that
+  // covers it — see below). "add" is the ready-made section/block palette.
+  // Kept independent of `selection` so switching to "Add" doesn't get
+  // clobbered by the settings overlay the moment something is selected —
+  // the whole point of the tab is that a user can select a column on the
+  // canvas and then browse the palette to insert into it.
+  const [activeTab, setActiveTab] = useState<"layers" | "add">("layers");
   // Drive the color-coded layer-row variant off the same flag as the
   // canvas's layout-edit affordances. The dashed-square button in TopHeader
   // toggles `showLayoutEdit` upstream; the rail simply mirrors that flag so
@@ -474,7 +483,42 @@ function LayersRail({
 
   return (
     <aside className="relative w-[340px] flex-shrink-0 h-full bg-theme-secondary border-r border-theme flex flex-col overflow-hidden">
-      {/* Sections list */}
+      {/* Tab strip — "Layers" is the existing navigator, "Add" is the
+          ready-made section/block palette (state/presets.ts). Not part of
+          the scrollable region below so it stays reachable even while the
+          SettingsOverlay is covering the Layers tab. */}
+      {!isPreview && (
+        <div className="flex-shrink-0 flex items-center gap-1 px-2 pt-2">
+          {(
+            [
+              { key: "layers", label: "Layers" },
+              { key: "add", label: "Add" },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setActiveTab(tab.key)}
+              aria-pressed={activeTab === tab.key}
+              className={cn(
+                "px-3 py-1.5 text-sm rounded-t-lg border-b-2 transition-colors cursor-pointer",
+                activeTab === tab.key
+                  ? cn(
+                      "border-[var(--color-brand-red)]",
+                      neutralRowText
+                    )
+                  : "border-transparent text-theme-muted hover:text-theme-primary"
+              )}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {activeTab === "add" && !isPreview ? (
+        <Palette />
+      ) : (
       <div className="flex-1 overflow-y-auto p-2 space-y-1">
         {/* Explicit DndContext id keeps the dnd-kit aria-describedby attribute
             deterministic between SSR and the client's first render. Without it,
@@ -601,11 +645,14 @@ function LayersRail({
           </div>
         )}
       </div>
+      )}
 
       {/* Settings overlay — slides in over the navigator when something is
           selected. Positioned absolute inside the rail aside. Phase 4: do not
-          mount in preview mode (selection state is preserved). */}
-      {!isPreview && selection.kind !== "none" && (
+          mount in preview mode (selection state is preserved). Gated to the
+          Layers tab so selecting a column on the canvas while browsing the
+          Add palette doesn't yank the rail away from the palette. */}
+      {!isPreview && activeTab === "layers" && selection.kind !== "none" && (
         <SettingsOverlay
           sections={sections as Section[]}
           disableColumnSizeEditor={disableColumnSizeEditor}
