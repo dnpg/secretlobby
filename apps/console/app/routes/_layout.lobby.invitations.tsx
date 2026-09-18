@@ -650,6 +650,7 @@ export default function LobbyInvitationsPage() {
           data={lobbyUsers as InviteeRow[]}
           isServerSide={isServerSide}
           totalItems={totalFiltered}
+          pageCount={Math.max(1, Math.ceil(totalFiltered / limit))}
           currentPage={page}
           pageSize={limit}
           searchPlaceholder="Search by email..."

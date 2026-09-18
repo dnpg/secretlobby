@@ -1469,6 +1469,12 @@ export async function action({ request }: Route.ActionArgs) {
   }
 
   if (intent === "request-access") {
+    // The form only renders for REQUEST_ACCESS lobbies, but the endpoint is
+    // public — without this check anyone could POST the intent at an
+    // invite-only lobby to create their own LobbyUser row.
+    if (tenant.lobby.accessPolicy !== "REQUEST_ACCESS") {
+      return { requestAccess: true, error: "This lobby doesn't accept access requests." };
+    }
     const { handleAccessRequestSubmission } = await import(
       "~/lib/login-page.server"
     );

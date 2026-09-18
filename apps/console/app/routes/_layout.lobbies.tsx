@@ -32,7 +32,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     throw redirect("/login");
   }
 
-  const { accountIds, extraLobbyIds } = await listVisibleLobbyIds(session);
+  const { accountIds, extraLobbyIds } = await listVisibleLobbyIds(session, accountId);
 
   const [lobbies, limits, csrfToken] = await Promise.all([
     prisma.lobby.findMany({

@@ -23,7 +23,7 @@ import { cn } from "@secretlobby/ui";
 import { toast } from "sonner";
 
 function getAccessExplanation(
-  policy: "PUBLIC" | "EMAIL_REQUIRED" | "INVITE_ONLY" | "DOMAIN_ALLOWLIST",
+  policy: "PUBLIC" | "EMAIL_REQUIRED" | "INVITE_ONLY" | "DOMAIN_ALLOWLIST" | "REQUEST_ACCESS",
   email: boolean,
   google: boolean,
 ): string {
@@ -47,6 +47,16 @@ function getAccessExplanation(
     if (email)
       return "Visitors must sign in with their email via magic link to access your lobby.";
     return "Visitors must sign in with their Google account to access your lobby.";
+  }
+
+  if (policy === "REQUEST_ACCESS") {
+    if (both)
+      return "Anyone can ask for access; you approve each request. Approved visitors sign in with email or Google.";
+    if (email)
+      return "Anyone can ask for access and you approve each request. Approved visitors get a magic link by email.";
+    if (google)
+      return "Anyone can ask for access and you approve each request. Approved visitors sign in with Google.";
+    return "Request access is selected but no identity method is enabled. Enable Email or Google so approved visitors can sign in.";
   }
 
   if (policy === "INVITE_ONLY") {
@@ -111,7 +121,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
       name: lobby.name,
       title: lobby.title,
       slug: lobby.slug,
-      accessPolicy: lobby.accessPolicy as "PUBLIC" | "EMAIL_REQUIRED" | "INVITE_ONLY" | "DOMAIN_ALLOWLIST",
+      accessPolicy: lobby.accessPolicy as "PUBLIC" | "EMAIL_REQUIRED" | "INVITE_ONLY" | "DOMAIN_ALLOWLIST" | "REQUEST_ACCESS",
       identityEmail: lobby.identityEmail,
       identityGoogle: lobby.identityGoogle,
       passwordRequired: lobby.passwordRequired,
@@ -166,7 +176,13 @@ export async function action({ request, params }: Route.ActionArgs) {
           .map((s) => s.trim())
           .filter(Boolean);
 
-        if (accessPolicy !== "PUBLIC" && accessPolicy !== "EMAIL_REQUIRED" && accessPolicy !== "INVITE_ONLY" && accessPolicy !== "DOMAIN_ALLOWLIST") {
+        if (
+          accessPolicy !== "PUBLIC" &&
+          accessPolicy !== "EMAIL_REQUIRED" &&
+          accessPolicy !== "INVITE_ONLY" &&
+          accessPolicy !== "DOMAIN_ALLOWLIST" &&
+          accessPolicy !== "REQUEST_ACCESS"
+        ) {
           return { error: "Invalid access policy" };
         }
 
@@ -385,6 +401,11 @@ export default function LobbyAccessPage() {
                         value: "INVITE_ONLY",
                         label: "Invite only",
                         desc: "Only emails on the invite list can sign in. Manage invitations in the Invitations tab.",
+                      },
+                      {
+                        value: "REQUEST_ACCESS",
+                        label: "Request access",
+                        desc: "Anyone can ask to be let in; you approve or deny each request in the Invitations tab.",
                       },
                       {
                         value: "DOMAIN_ALLOWLIST",

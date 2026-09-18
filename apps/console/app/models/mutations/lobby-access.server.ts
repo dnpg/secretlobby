@@ -107,15 +107,27 @@ export async function addLobbyInvitee(
 
   const existing = await prisma.lobbyUser.findUnique({
     where: { lobbyId_email: { lobbyId, email } },
-    select: { id: true },
+    select: { id: true, status: true },
   });
 
   if (existing) {
+    // An admin explicitly inviting someone overrides an earlier request
+    // decision. Without this, inviting a previously DENIED address looks like
+    // it worked ("already on list") and mails a magic link, but checkLobbyAccess
+    // keeps refusing them forever. REQUESTED is promoted for the same reason:
+    // the invite IS the approval. ACTIVE is left alone so a returning member is
+    // never knocked back to PENDING.
+    const promote =
+      existing.status === "DENIED" || existing.status === "REQUESTED";
+
     await prisma.lobbyUser.update({
       where: { id: existing.id },
       data: {
         invitedByUserId,
         invitedAt: new Date(),
+        ...(promote
+          ? { status: "PENDING" as const, reviewedAt: new Date(), reviewedByUserId: invitedByUserId }
+          : {}),
       },
     });
     return { ok: true, created: false, lobbyUserId: existing.id };

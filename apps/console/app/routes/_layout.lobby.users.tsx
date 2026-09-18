@@ -142,7 +142,12 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     where.email = { contains: search.toLowerCase(), mode: "insensitive" };
   }
   if (statusFilter) {
-    const statuses = parseEnumList(statusFilter, ["PENDING", "ACTIVE"] as const);
+    const statuses = parseEnumList(statusFilter, [
+      "REQUESTED",
+      "PENDING",
+      "ACTIVE",
+      "DENIED",
+    ] as const);
     if (statuses.length > 0) where.status = { in: statuses };
   }
 
@@ -253,14 +258,21 @@ interface VisitorRow {
   tracksListened: number;
 }
 
+// All four LobbyUserStatus values — a request-access lobby's visitor list
+// contains REQUESTED and DENIED rows, which would otherwise render unstyled
+// and be missing from the status filter.
 const STATUS_COLORS: Record<string, string> = {
   ACTIVE: "bg-green-500/10 text-green-400 border border-green-500/30",
   PENDING: "bg-yellow-500/10 text-yellow-400 border border-yellow-500/30",
+  REQUESTED: "bg-blue-500/10 text-blue-400 border border-blue-500/30",
+  DENIED: "bg-red-500/10 text-red-400 border border-red-500/30",
 };
 
 const STATUS_LABELS: Record<string, string> = {
   ACTIVE: "Active",
   PENDING: "Pending",
+  REQUESTED: "Requested",
+  DENIED: "Denied",
 };
 
 const statusFilterConfig: FilterConfig = {
@@ -272,6 +284,8 @@ const statusFilterConfig: FilterConfig = {
       options: [
         { label: "Active", value: "ACTIVE" },
         { label: "Pending", value: "PENDING" },
+        { label: "Requested", value: "REQUESTED" },
+        { label: "Denied", value: "DENIED" },
       ],
     },
   ],
@@ -297,6 +311,8 @@ export default function LobbyUsersPage() {
         variants: {
           ACTIVE: { label: "Active", className: STATUS_COLORS.ACTIVE },
           PENDING: { label: "Pending", className: STATUS_COLORS.PENDING },
+          REQUESTED: { label: "Requested", className: STATUS_COLORS.REQUESTED },
+          DENIED: { label: "Denied", className: STATUS_COLORS.DENIED },
         },
       }),
       {
@@ -361,6 +377,7 @@ export default function LobbyUsersPage() {
         data={visitors as VisitorRow[]}
         isServerSide={isServerSide}
         totalItems={totalFiltered}
+        pageCount={Math.max(1, Math.ceil(totalFiltered / limit))}
         currentPage={page}
         pageSize={limit}
         searchPlaceholder="Search by email..."

@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useLoaderData, useNavigate } from "react-router";
 import type { Route } from "./+types/_layout.feedback";
 import type { ColumnDef } from "@tanstack/react-table";
-import { DataTable } from "@secretlobby/data-table";
+import { DataTable, parsePositiveInt } from "@secretlobby/data-table";
 
 export function meta() {
   return [{ title: "Feedback - Super Admin" }];
@@ -19,8 +19,8 @@ export async function loader({ request }: Route.LoaderArgs) {
 
   const url = new URL(request.url);
   const status = (url.searchParams.get("status") || "ALL") as "ALL" | "PENDING" | "READ" | "ARCHIVED";
-  const page = parseInt(url.searchParams.get("page") || "1", 10);
-  const pageSize = parseInt(url.searchParams.get("limit") || "20", 10);
+  const page = parsePositiveInt(url.searchParams.get("page"), 1);
+  const pageSize = parsePositiveInt(url.searchParams.get("limit"), 20, 100);
 
   const [data, stats] = await Promise.all([
     getFeedbackWithPagination({ status, page, pageSize }),

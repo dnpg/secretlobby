@@ -98,9 +98,16 @@ export async function action({ request, params }: Route.ActionArgs) {
 
   try {
     await prisma.$transaction(async (tx) => {
+      // VIEWER, not EDITOR. resolveLobbyPermissions grants an account EDITOR
+      // with no LobbyTeamMember row canEditDesign + canManageContent on EVERY
+      // lobby in the account, so joining as EDITOR would turn an invite to one
+      // lobby into edit rights across all of them. The LobbyTeamMember row
+      // created below is what actually carries this person's permissions; the
+      // AccountUser row exists only so they belong to the account at all.
+      // `update: {}` leaves an existing OWNER/ADMIN/EDITOR untouched.
       await tx.accountUser.upsert({
         where: { accountId_userId: { accountId: invite.accountId, userId } },
-        create: { accountId: invite.accountId, userId, role: "EDITOR" },
+        create: { accountId: invite.accountId, userId, role: "VIEWER" },
         update: {},
       });
 

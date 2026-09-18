@@ -252,7 +252,9 @@ export default function LobbiesPage() {
                 ? "Email Required"
                 : info.getValue() === "INVITE_ONLY"
                   ? "Invite Only"
-                  : "Domain Allowlist";
+                  : info.getValue() === "REQUEST_ACCESS"
+                    ? "Request Access"
+                    : "Domain Allowlist";
           return (
             <span className="px-2 py-1 text-xs rounded-full bg-theme-tertiary text-theme-secondary">
               {label}

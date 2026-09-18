@@ -9,6 +9,7 @@ import {
   createDateColumn,
   createBadgeColumn,
   parsePositiveInt,
+  parseEnumList,
 } from "@secretlobby/data-table";
 
 const CLIENT_SIDE_LIMIT = 200;
@@ -55,8 +56,15 @@ export async function loader({ request }: Route.LoaderArgs) {
   }
 
   if (tierFilter) {
-    const tiers = tierFilter.split(",");
-    where.AND.push({ subscriptionTier: { in: tiers } });
+    // Straight from the query string: an unknown value reaches Prisma as an
+    // invalid enum member and 500s the page instead of returning nothing.
+    const tiers = parseEnumList(tierFilter, [
+      "FREE",
+      "STARTER",
+      "PRO",
+      "ENTERPRISE",
+    ] as const);
+    if (tiers.length > 0) where.AND.push({ subscriptionTier: { in: tiers } });
   }
 
   if (where.AND.length === 0) delete where.AND;

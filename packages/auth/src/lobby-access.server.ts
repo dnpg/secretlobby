@@ -155,11 +155,17 @@ export async function checkLobbyAccess(
         : { allowed: false, reason: "domain_not_allowed" };
 
     case "INVITE_ONLY": {
+      // Status matters, not mere existence. A visitor can create their own
+      // LobbyUser row with status REQUESTED (requestLobbyAccess), so admitting
+      // any row that exists would let anyone self-invite into an invite-only
+      // lobby. Only rows an admin put there count: PENDING (invited, not yet
+      // signed in) and ACTIVE (signed in at least once).
       const existing = await prisma.lobbyUser.findUnique({
         where: { lobbyId_email: { lobbyId: lobby.id, email: normalized } },
-        select: { id: true },
+        select: { status: true },
       });
-      return existing
+      return existing &&
+        (existing.status === "ACTIVE" || existing.status === "PENDING")
         ? { allowed: true }
         : { allowed: false, reason: "not_invited" };
     }
