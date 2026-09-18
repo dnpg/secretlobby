@@ -27,7 +27,7 @@ export function meta({ data }: Route.MetaArgs) {
 const CLIENT_SIDE_LIMIT = 200;
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const { getSession, requireUserAuth } = await import("@secretlobby/auth");
+  const { getSession, requireUserAuth, getCsrfToken } = await import("@secretlobby/auth");
   const { prisma } = await import("@secretlobby/db");
 
   const { session } = await getSession(request);
@@ -38,6 +38,8 @@ export async function loader({ request, params }: Route.LoaderArgs) {
 
   const { lobbyId } = params;
   if (!lobbyId) throw redirect("/lobbies");
+
+  const csrfToken = await getCsrfToken(request);
 
   const lobby = await prisma.lobby.findUnique({
     where: { id: lobbyId },
@@ -116,11 +118,13 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     limit,
     isServerSide,
     search,
+    csrfToken,
   };
 }
 
 export async function action({ request, params }: Route.ActionArgs) {
   const { getSession, requireUserAuth } = await import("@secretlobby/auth");
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { issueLobbyMagicLink } = await import("@secretlobby/auth/lobby-access");
   const { sendLobbyInvitationEmail } = await import("@secretlobby/email");
   const { prisma } = await import("@secretlobby/db");
@@ -132,6 +136,8 @@ export async function action({ request, params }: Route.ActionArgs) {
   const { createLogger, formatError } = await import("@secretlobby/logger/server");
 
   const logger = createLogger({ service: "console:lobby-invitations" });
+
+  await csrfProtect(request);
 
   const { session } = await getSession(request);
   requireUserAuth(session);
@@ -254,7 +260,13 @@ export async function action({ request, params }: Route.ActionArgs) {
   }
 }
 
-function ResendButton({ invitee }: { invitee: { id: string; magicLinkSentAt: string | null } }) {
+function ResendButton({
+  invitee,
+  csrfToken,
+}: {
+  invitee: { id: string; magicLinkSentAt: string | null };
+  csrfToken: string;
+}) {
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
 
@@ -267,6 +279,7 @@ function ResendButton({ invitee }: { invitee: { id: string; magicLinkSentAt: str
 
   return (
     <Form method="post" className="inline">
+      <input type="hidden" name="_csrf" value={csrfToken} />
       <input type="hidden" name="intent" value="resend-invite" />
       <input type="hidden" name="inviteeId" value={invitee.id} />
       <button
@@ -281,7 +294,7 @@ function ResendButton({ invitee }: { invitee: { id: string; magicLinkSentAt: str
   );
 }
 
-function RevokeButton({ inviteeId }: { inviteeId: string }) {
+function RevokeButton({ inviteeId, csrfToken }: { inviteeId: string; csrfToken: string }) {
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
   const [confirming, setConfirming] = useState(false);
@@ -304,6 +317,7 @@ function RevokeButton({ inviteeId }: { inviteeId: string }) {
 
   return (
     <Form method="post" className="inline">
+      <input type="hidden" name="_csrf" value={csrfToken} />
       <input type="hidden" name="intent" value="revoke-invite" />
       <input type="hidden" name="inviteeId" value={inviteeId} />
       <div className="inline-flex items-center gap-1">
@@ -362,7 +376,7 @@ const statusFilterConfig: FilterConfig = {
 };
 
 export default function LobbyInvitationsPage() {
-  const { lobby, lobbyUsers, totalFiltered, page, limit, isServerSide, search } =
+  const { lobby, lobbyUsers, totalFiltered, page, limit, isServerSide, search, csrfToken } =
     useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
@@ -419,14 +433,15 @@ export default function LobbyInvitationsPage() {
                   id: invitee.id,
                   magicLinkSentAt: invitee.magicLinkSentAt as string | null,
                 }}
+                csrfToken={csrfToken}
               />
-              <RevokeButton inviteeId={invitee.id} />
+              <RevokeButton inviteeId={invitee.id} csrfToken={csrfToken} />
             </div>
           );
         },
       },
     ],
-    [],
+    [csrfToken],
   );
 
   return (
@@ -439,6 +454,7 @@ export default function LobbyInvitationsPage() {
         </p>
 
         <Form method="post" className="space-y-4">
+          <input type="hidden" name="_csrf" value={csrfToken} />
           <input type="hidden" name="intent" value="add-invitees" />
           <div>
             <label className="block text-sm font-medium mb-2">

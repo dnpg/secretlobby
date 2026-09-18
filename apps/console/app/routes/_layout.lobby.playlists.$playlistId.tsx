@@ -168,7 +168,8 @@ export async function action({ request, params }: Route.ActionArgs) {
       case "remove-track": {
         const id = formData.get("id") as string;
         if (id) {
-          await deleteTrack(id);
+          const result = await deleteTrack(id, lobbyId);
+          if (!result.ok) return { error: "Track not found" };
           return { success: "Track removed" };
         }
         break;
@@ -179,7 +180,8 @@ export async function action({ request, params }: Route.ActionArgs) {
         const title = formData.get("title") as string;
         const artist = formData.get("artist") as string;
         if (id && title) {
-          await updateTrack(id, { title, artist: artist || null });
+          const result = await updateTrack(id, lobbyId, { title, artist: artist || null });
+          if (!result.ok) return { error: "Track not found" };
           return { success: "Track updated" };
         }
         return { error: "Please provide a title" };
@@ -188,7 +190,8 @@ export async function action({ request, params }: Route.ActionArgs) {
       case "reorder-tracks": {
         const orderJson = formData.get("order") as string;
         const order: string[] = JSON.parse(orderJson);
-        await reorderTracks(order);
+        const result = await reorderTracks(order, lobbyId);
+        if (!result.ok) return { error: "Track not found" };
         return { success: "Playlist reordered" };
       }
 
@@ -205,7 +208,8 @@ export async function action({ request, params }: Route.ActionArgs) {
         const idx = tracks.findIndex((t) => t.id === id);
         const swapIdx = intent === "move-track-up" ? idx - 1 : idx + 1;
         if (idx < 0 || swapIdx < 0 || swapIdx >= tracks.length) break;
-        await swapTrackPositions(tracks[idx].id, swapIdx, tracks[swapIdx].id, idx);
+        const swapResult = await swapTrackPositions(tracks[idx].id, swapIdx, tracks[swapIdx].id, idx, lobbyId);
+        if (!swapResult.ok) return { error: "Track not found" };
         return { success: "Track moved" };
       }
 
@@ -215,7 +219,8 @@ export async function action({ request, params }: Route.ActionArgs) {
         if (!id || !mediaId) return { error: "Missing track or media" };
         const media = await getMediaByIdAndAccountId(mediaId, accountId);
         if (!media) return { error: "Media not found" };
-        await updateTrack(id, { mediaId: media.id, filename: media.key });
+        const result = await updateTrack(id, lobbyId, { mediaId: media.id, filename: media.key });
+        if (!result.ok) return { error: "Track not found" };
         return { success: "Track file updated" };
       }
 
@@ -225,14 +230,16 @@ export async function action({ request, params }: Route.ActionArgs) {
         if (!id || !mediaId) return { error: "Missing track or media" };
         const media = await getMediaByIdAndAccountId(mediaId, accountId);
         if (!media || media.type !== "IMAGE") return { error: "Cover must be an image" };
-        await updateTrack(id, { coverMediaId: media.id });
+        const result = await updateTrack(id, lobbyId, { coverMediaId: media.id });
+        if (!result.ok) return { error: "Track not found" };
         return { success: "Cover updated" };
       }
 
       case "remove-track-cover": {
         const id = formData.get("id") as string;
         if (!id) return { error: "Missing track" };
-        await updateTrack(id, { coverMediaId: null });
+        const result = await updateTrack(id, lobbyId, { coverMediaId: null });
+        if (!result.ok) return { error: "Track not found" };
         return { success: "Cover removed" };
       }
 

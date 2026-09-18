@@ -2,7 +2,10 @@ import type { Route } from "./+types/api.switch-lobby";
 
 export async function action({ request }: Route.ActionArgs) {
   const { getSession, updateSession, requireUserAuth } = await import("@secretlobby/auth");
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { getLobbyById } = await import("~/models/queries/lobby.server");
+
+  await csrfProtect(request);
 
   const { session } = await getSession(request);
   requireUserAuth(session);

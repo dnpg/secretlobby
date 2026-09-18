@@ -20,7 +20,7 @@ const PERMISSION_LABELS: Record<string, string> = {
 const PERMISSION_KEYS = Object.keys(PERMISSION_LABELS);
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const { getSession, requireUserAuth } = await import("@secretlobby/auth");
+  const { getSession, requireUserAuth, getCsrfToken } = await import("@secretlobby/auth");
   const { getLobbyById } = await import("~/models/queries/lobby.server");
   const { getTeamRoles, getTeamMembers } = await import("~/models/queries/team.server");
 
@@ -36,9 +36,10 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   const lobby = await getLobbyById(lobbyId);
   if (!lobby || lobby.accountId !== accountId) throw redirect("/lobbies");
 
-  const [roles, members] = await Promise.all([
+  const [roles, members, csrfToken] = await Promise.all([
     getTeamRoles(accountId),
     getTeamMembers(lobbyId),
+    getCsrfToken(request),
   ]);
 
   return {
@@ -46,11 +47,13 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     roles,
     members,
     currentUserId: session.userId,
+    csrfToken,
   };
 }
 
 export async function action({ request, params }: Route.ActionArgs) {
   const { getSession, requireUserAuth } = await import("@secretlobby/auth");
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { getLobbyById } = await import("~/models/queries/lobby.server");
   const {
     createTeamRole,
@@ -63,6 +66,8 @@ export async function action({ request, params }: Route.ActionArgs) {
   const { createLogger, formatError } = await import("@secretlobby/logger/server");
 
   const logger = createLogger({ service: "console:team" });
+
+  await csrfProtect(request);
 
   const { session } = await getSession(request);
   requireUserAuth(session);
@@ -189,9 +194,11 @@ interface MemberRow {
 function MemberActionsCell({
   member,
   roles,
+  csrfToken,
 }: {
   member: MemberRow;
   roles: { id: string; name: string }[];
+  csrfToken: string;
 }) {
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
@@ -201,6 +208,7 @@ function MemberActionsCell({
     <div className="flex items-center justify-end gap-2">
       {editingRole ? (
         <Form method="post" className="flex items-center gap-2">
+          <input type="hidden" name="_csrf" value={csrfToken} />
           <input type="hidden" name="intent" value="update-member-role" />
           <input type="hidden" name="memberId" value={member.id} />
           <select
@@ -237,6 +245,7 @@ function MemberActionsCell({
             Change Role
           </button>
           <Form method="post">
+            <input type="hidden" name="_csrf" value={csrfToken} />
             <input type="hidden" name="intent" value="remove-member" />
             <input type="hidden" name="memberId" value={member.id} />
             <button
@@ -257,7 +266,7 @@ function MemberActionsCell({
 }
 
 export default function LobbyTeamPage() {
-  const { lobby, roles, members, currentUserId } = useLoaderData<typeof loader>();
+  const { lobby, roles, members, currentUserId, csrfToken } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
@@ -329,11 +338,12 @@ export default function LobbyTeamPage() {
           <MemberActionsCell
             member={row.original}
             roles={roles.map((r) => ({ id: r.id, name: r.name }))}
+            csrfToken={csrfToken}
           />
         ),
       },
     ],
-    [roles],
+    [roles, csrfToken],
   );
 
   return (
@@ -362,6 +372,7 @@ export default function LobbyTeamPage() {
               intent="create-role"
               isSubmitting={isSubmitting}
               onCancel={() => setShowCreateRole(false)}
+              csrfToken={csrfToken}
             />
           </div>
         )}
@@ -388,6 +399,7 @@ export default function LobbyTeamPage() {
                     }}
                     isSubmitting={isSubmitting}
                     onCancel={() => setEditingRoleId(null)}
+                    csrfToken={csrfToken}
                   />
                 ) : (
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -423,6 +435,7 @@ export default function LobbyTeamPage() {
                         Edit
                       </button>
                       <Form method="post">
+                        <input type="hidden" name="_csrf" value={csrfToken} />
                         <input type="hidden" name="intent" value="delete-role" />
                         <input type="hidden" name="roleId" value={role.id} />
                         <button
@@ -474,6 +487,7 @@ export default function LobbyTeamPage() {
         {showAddMember && (
           <div className="card p-5 mb-4">
             <Form method="post" className="space-y-4">
+              <input type="hidden" name="_csrf" value={csrfToken} />
               <input type="hidden" name="intent" value="add-member" />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
@@ -555,11 +569,13 @@ interface RoleFormProps {
   };
   isSubmitting: boolean;
   onCancel: () => void;
+  csrfToken: string;
 }
 
-function RoleForm({ intent, roleId, defaultValues, isSubmitting, onCancel }: RoleFormProps) {
+function RoleForm({ intent, roleId, defaultValues, isSubmitting, onCancel, csrfToken }: RoleFormProps) {
   return (
     <Form method="post" className="space-y-4">
+      <input type="hidden" name="_csrf" value={csrfToken} />
       <input type="hidden" name="intent" value={intent} />
       {roleId && <input type="hidden" name="roleId" value={roleId} />}
 

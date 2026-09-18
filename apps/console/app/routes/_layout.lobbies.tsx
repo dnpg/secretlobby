@@ -18,7 +18,7 @@ interface LobbyCard {
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
-  const { getSession, requireUserAuth } = await import("@secretlobby/auth");
+  const { getSession, requireUserAuth, getCsrfToken } = await import("@secretlobby/auth");
   const { getPublicUrl } = await import("@secretlobby/storage");
   const { getLobbiesByAccountId } = await import("~/models/queries/lobby.server");
   const { getAccountPlanLimits } = await import("~/models/queries/subscription.server");
@@ -31,9 +31,10 @@ export async function loader({ request }: Route.LoaderArgs) {
     throw redirect("/login");
   }
 
-  const [lobbies, limits] = await Promise.all([
+  const [lobbies, limits, csrfToken] = await Promise.all([
     getLobbiesByAccountId(accountId),
     getAccountPlanLimits(accountId),
+    getCsrfToken(request),
   ]);
 
   const lobbyCards: LobbyCard[] = lobbies.map((lobby) => ({
@@ -56,13 +57,17 @@ export async function loader({ request }: Route.LoaderArgs) {
       max: limits.maxLobbies,
       canCreate: canCreateMore,
     },
+    csrfToken,
   };
 }
 
 export async function action({ request }: Route.ActionArgs) {
   const { getSession, requireUserAuth } = await import("@secretlobby/auth");
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { getLobbyById } = await import("~/models/queries/lobby.server");
   const { toggleLobbyStar } = await import("~/models/mutations/lobby.server");
+
+  await csrfProtect(request);
 
   const { session } = await getSession(request);
   requireUserAuth(session);
@@ -87,7 +92,7 @@ export async function action({ request }: Route.ActionArgs) {
 }
 
 export default function LobbiesPage() {
-  const { lobbies, limits } = useLoaderData<typeof loader>();
+  const { lobbies, limits, csrfToken } = useLoaderData<typeof loader>();
 
   return (
     <div className="space-y-6">
@@ -126,7 +131,7 @@ export default function LobbiesPage() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {lobbies.map((lobby) => (
-            <LobbyCard key={lobby.id} lobby={lobby} />
+            <LobbyCard key={lobby.id} lobby={lobby} csrfToken={csrfToken} />
           ))}
         </div>
       )}
@@ -146,7 +151,7 @@ function StarIcon({ filled }: { filled: boolean }) {
   );
 }
 
-function LobbyCard({ lobby }: { lobby: LobbyCard }) {
+function LobbyCard({ lobby, csrfToken }: { lobby: LobbyCard; csrfToken: string }) {
   const { transformUrl, generateSrcSet } = useImageTransform();
   const fetcher = useFetcher();
 
@@ -216,6 +221,7 @@ function LobbyCard({ lobby }: { lobby: LobbyCard }) {
           <p className="text-sm text-theme-muted mt-1">/{lobby.slug}</p>
         </Link>
         <fetcher.Form method="post">
+          <input type="hidden" name="_csrf" value={csrfToken} />
           <input type="hidden" name="intent" value="toggle-star" />
           <input type="hidden" name="lobbyId" value={lobby.id} />
           <button

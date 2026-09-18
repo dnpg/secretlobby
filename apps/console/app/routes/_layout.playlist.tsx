@@ -28,12 +28,12 @@ export function meta() {
 
 export async function loader({ request }: Route.LoaderArgs) {
   // Server-only imports
-  const { getSession, isAdmin } = await import("@secretlobby/auth");
+  const { getSession, isAdmin, getCsrfToken } = await import("@secretlobby/auth");
   const { getDefaultLobbyWithTracks } = await import("~/models/queries/lobby.server");
 
   const { session } = await getSession(request);
   if (!isAdmin(session)) {
-    return { playlist: [], autoplayTrackId: null };
+    return { playlist: [], autoplayTrackId: null, csrfToken: "" };
   }
 
   const accountId = session.currentAccountId;
@@ -41,7 +41,10 @@ export async function loader({ request }: Route.LoaderArgs) {
     throw redirect("/login");
   }
 
-  const lobby = await getDefaultLobbyWithTracks(accountId);
+  const [lobby, csrfToken] = await Promise.all([
+    getDefaultLobbyWithTracks(accountId),
+    getCsrfToken(request),
+  ]);
 
   const playlist = (lobby?.tracks || []).map((track) => ({
     id: track.id,
@@ -58,17 +61,20 @@ export async function loader({ request }: Route.LoaderArgs) {
   const lobbySettings = (lobby?.settings as Record<string, unknown>) || {};
   const autoplayTrackId = (lobbySettings.autoplayTrackId as string) || null;
 
-  return { playlist, autoplayTrackId };
+  return { playlist, autoplayTrackId, csrfToken };
 }
 
 export async function action({ request }: Route.ActionArgs) {
   // Server-only imports
   const { getSession, isAdmin } = await import("@secretlobby/auth");
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { getDefaultLobbyByAccountId } = await import("~/models/queries/lobby.server");
   const { getMediaByIds, getMediaByIdAndAccountId } = await import("~/models/queries/media.server");
   const { getLastTrackByLobbyId, getTrackIdsByLobbyId } = await import("~/models/queries/track.server");
   const { createTrack, updateTrack, deleteTrack, reorderTracks, swapTrackPositions } = await import("~/models/mutations/track.server");
   const { updateLobbySettings } = await import("~/models/mutations/lobby.server");
+
+  await csrfProtect(request);
 
   const { session } = await getSession(request);
   if (!isAdmin(session)) {
@@ -130,7 +136,8 @@ export async function action({ request }: Route.ActionArgs) {
       case "remove-track": {
         const id = formData.get("id") as string;
         if (id) {
-          await deleteTrack(id);
+          const result = await deleteTrack(id, lobby.id);
+          if (!result.ok) return { error: "Track not found" };
           return { success: "Track removed" };
         }
         break;
@@ -141,10 +148,11 @@ export async function action({ request }: Route.ActionArgs) {
         const title = formData.get("title") as string;
         const artist = formData.get("artist") as string;
         if (id && title) {
-          await updateTrack(id, {
+          const result = await updateTrack(id, lobby.id, {
             title,
             artist: artist || null,
           });
+          if (!result.ok) return { error: "Track not found" };
           return { success: "Track updated" };
         }
         return { error: "Please provide a title" };
@@ -153,7 +161,8 @@ export async function action({ request }: Route.ActionArgs) {
       case "reorder-tracks": {
         const orderJson = formData.get("order") as string;
         const order: string[] = JSON.parse(orderJson);
-        await reorderTracks(order);
+        const result = await reorderTracks(order, lobby.id);
+        if (!result.ok) return { error: "Track not found" };
         return { success: "Playlist reordered" };
       }
 
@@ -175,7 +184,8 @@ export async function action({ request }: Route.ActionArgs) {
         const idx = tracks.findIndex((t) => t.id === id);
         const swapIdx = intent === "move-track-up" ? idx - 1 : idx + 1;
         if (idx < 0 || swapIdx < 0 || swapIdx >= tracks.length) break;
-        await swapTrackPositions(tracks[idx].id, swapIdx, tracks[swapIdx].id, idx);
+        const swapResult = await swapTrackPositions(tracks[idx].id, swapIdx, tracks[swapIdx].id, idx, lobby.id);
+        if (!swapResult.ok) return { error: "Track not found" };
         return { success: "Track moved" };
       }
 
@@ -192,10 +202,11 @@ export async function action({ request }: Route.ActionArgs) {
         }
 
         // Just swap the media reference — HLS lives with the Media, not the Track
-        await updateTrack(id, {
+        const result = await updateTrack(id, lobby.id, {
           mediaId: media.id,
           filename: media.key,
         });
+        if (!result.ok) return { error: "Track not found" };
 
         return { success: "Track file updated" };
       }
@@ -239,6 +250,7 @@ function SortableTrackRow({
   isSubmitting,
   changingFileTrackId,
   isAutoplay,
+  csrfToken,
   onStartEditing,
   onCancelEditing,
   onEditTitleChange,
@@ -258,6 +270,7 @@ function SortableTrackRow({
   isSubmitting: boolean;
   changingFileTrackId: string | null;
   isAutoplay: boolean;
+  csrfToken: string;
   onStartEditing: (track: PlaylistTrack) => void;
   onCancelEditing: () => void;
   onEditTitleChange: (v: string) => void;
@@ -311,6 +324,7 @@ function SortableTrackRow({
           className="space-y-3"
           onSubmit={() => onCancelEditing()}
         >
+          <input type="hidden" name="_csrf" value={csrfToken} />
           <input type="hidden" name="intent" value="edit-track" />
           <input type="hidden" name="id" value={track.id} />
           <div className="flex items-center gap-3">
@@ -459,6 +473,7 @@ function SortableTrackRow({
             </button>
             {/* Delete */}
             <Form method="post">
+              <input type="hidden" name="_csrf" value={csrfToken} />
               <input type="hidden" name="intent" value="remove-track" />
               <input type="hidden" name="id" value={track.id} />
               <button
@@ -487,7 +502,7 @@ function SortableTrackRow({
 // Main component
 // ---------------------------------------------------------------------------
 export default function AdminPlaylist() {
-  const { playlist, autoplayTrackId } = useLoaderData<typeof loader>();
+  const { playlist, autoplayTrackId, csrfToken } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
@@ -567,11 +582,11 @@ export default function AdminPlaylist() {
 
       // Persist new order (must be outside setState to avoid updating RouterProvider during render)
       submit(
-        { intent: "reorder-tracks", order: JSON.stringify(reordered.map((t) => t.id)) },
+        { _csrf: csrfToken, intent: "reorder-tracks", order: JSON.stringify(reordered.map((t) => t.id)) },
         { method: "post" },
       );
     },
-    [submit, localPlaylist],
+    [submit, localPlaylist, csrfToken],
   );
 
   const handleMoveUp = useCallback(
@@ -583,11 +598,11 @@ export default function AdminPlaylist() {
       setLocalPlaylist(reordered);
 
       submit(
-        { intent: "move-track-up", id },
+        { _csrf: csrfToken, intent: "move-track-up", id },
         { method: "post" },
       );
     },
-    [submit, localPlaylist],
+    [submit, localPlaylist, csrfToken],
   );
 
   const handleMoveDown = useCallback(
@@ -599,11 +614,11 @@ export default function AdminPlaylist() {
       setLocalPlaylist(reordered);
 
       submit(
-        { intent: "move-track-down", id },
+        { _csrf: csrfToken, intent: "move-track-down", id },
         { method: "post" },
       );
     },
-    [submit, localPlaylist],
+    [submit, localPlaylist, csrfToken],
   );
 
   const handleAddTracks = useCallback((mediaItems: MediaItem[]) => {
@@ -611,26 +626,26 @@ export default function AdminPlaylist() {
     if (ids.length === 0) return;
     setPendingTrackNames(mediaItems.map((m) => m.filename.replace(/\.[^/.]+$/, "")));
     submit(
-      { intent: "add-tracks", mediaIds: ids.join(",") },
+      { _csrf: csrfToken, intent: "add-tracks", mediaIds: ids.join(",") },
       { method: "post" },
     );
-  }, [submit]);
+  }, [submit, csrfToken]);
 
   const handleChangeFile = useCallback((trackId: string, media: MediaItem) => {
     submit(
-      { intent: "change-track-file", id: trackId, mediaId: media.id },
+      { _csrf: csrfToken, intent: "change-track-file", id: trackId, mediaId: media.id },
       { method: "post" },
     );
-  }, [submit]);
+  }, [submit, csrfToken]);
 
   const handleSetAutoplay = useCallback(
     (trackId: string | null) => {
       submit(
-        { intent: "set-autoplay-track", trackId: trackId || "" },
+        { _csrf: csrfToken, intent: "set-autoplay-track", trackId: trackId || "" },
         { method: "post" },
       );
     },
-    [submit],
+    [submit, csrfToken],
   );
 
   const startEditing = useCallback((track: PlaylistTrack) => {
@@ -701,6 +716,7 @@ export default function AdminPlaylist() {
                     isSubmitting={isSubmitting}
                     changingFileTrackId={changingFileTrackId ?? null}
                     isAutoplay={track.id === autoplayTrackId}
+                    csrfToken={csrfToken}
                     onStartEditing={startEditing}
                     onCancelEditing={cancelEditing}
                     onEditTitleChange={setEditTitle}
