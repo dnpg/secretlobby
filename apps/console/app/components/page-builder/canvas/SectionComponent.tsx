@@ -298,6 +298,7 @@ export function SectionComponent({
               style={{ flex: "0 0 auto" }}
             >
               <ColumnComponent
+                sectionId={section.id}
                 column={column}
                 index={i}
                 totalColumns={columnCount}
@@ -339,6 +340,7 @@ export function SectionComponent({
           {section.columns.map((column, i) => (
             <div key={column.id} className="relative" style={{ width: "100%" }}>
               <ColumnComponent
+                sectionId={section.id}
                 column={column}
                 index={i}
                 totalColumns={columnCount}
@@ -389,6 +391,7 @@ export function SectionComponent({
           {section.columns.map((column, i) => (
             <div key={column.id} className="relative min-w-0">
               <ColumnComponent
+                sectionId={section.id}
                 column={column}
                 index={i}
                 totalColumns={columnCount}

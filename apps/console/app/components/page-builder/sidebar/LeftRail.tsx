@@ -147,7 +147,18 @@ function LayersRail({
   // clobbered by the settings overlay the moment something is selected —
   // the whole point of the tab is that a user can select a column on the
   // canvas and then browse the palette to insert into it.
-  const [activeTab, setActiveTab] = useState<"layers" | "add">("layers");
+  // "components" is the default: the first thing a user needs is a way to put
+  // something on the page. Layers only becomes useful once there is structure
+  // to reorder, and it was previously hiding the palette behind a second click.
+  const [activeTab, setActiveTab] = useState<"components" | "layers">("components");
+
+  // Selecting something on the canvas means the user wants to work on it, and
+  // the settings panel only renders over the Layers tab — so follow them there
+  // instead of leaving them on Components wondering where the options went.
+  const selectionKind = selection.kind;
+  useEffect(() => {
+    if (selectionKind !== "none") setActiveTab("layers");
+  }, [selectionKind]);
   // Drive the color-coded layer-row variant off the same flag as the
   // canvas's layout-edit affordances. The dashed-square button in TopHeader
   // toggles `showLayoutEdit` upstream; the rail simply mirrors that flag so
@@ -491,8 +502,8 @@ function LayersRail({
         <div className="flex-shrink-0 flex items-center gap-1 px-2 pt-2">
           {(
             [
+              { key: "components", label: "Components" },
               { key: "layers", label: "Layers" },
-              { key: "add", label: "Add" },
             ] as const
           ).map((tab) => (
             <button
@@ -516,7 +527,7 @@ function LayersRail({
         </div>
       )}
 
-      {activeTab === "add" && !isPreview ? (
+      {activeTab === "components" && !isPreview ? (
         <Palette />
       ) : (
       <div className="flex-1 overflow-y-auto p-2 space-y-1">

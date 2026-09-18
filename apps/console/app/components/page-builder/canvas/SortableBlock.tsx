@@ -7,6 +7,7 @@ import {
   ArrowDownIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
+  TrashIcon,
   ArrowUpIcon,
   BlockGripIcon,
   PlusIcon,
@@ -291,6 +292,27 @@ export function SortableBlock({
               <ArrowRightIcon />
             </button>
           )}
+
+          {/* Separator, so deleting is visibly apart from the move controls
+              and is not fired by accident while reordering. */}
+          <span
+            aria-hidden="true"
+            className="mx-0.5 w-px self-stretch bg-neutral-300 dark:bg-neutral-700"
+          />
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete();
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="p-1 rounded text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 hover:bg-red-500/10 cursor-pointer"
+            title="Delete block"
+            aria-label="Delete block"
+          >
+            <TrashIcon />
+          </button>
         </div>
       )}
 

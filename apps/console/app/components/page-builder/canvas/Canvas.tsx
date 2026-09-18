@@ -45,6 +45,11 @@ import { PlayerBlock } from "./blocks/PlayerBlock";
 import { createBlock, VIEWPORT_WIDTHS } from "../state/helpers";
 import { findBlockLocation } from "../state/reducer";
 import { getPresetById, PRESET_DRAG_MIME } from "../state/presets";
+import {
+  PresetDropProvider,
+  useDropZone,
+  type PresetDropZone,
+} from "./presetDrop";
 import { usePageBuilder } from "../state/provider";
 import { BlockRenderer } from "./BlockRenderer";
 import { LoginPagePreview } from "./LoginPagePreview";
@@ -107,58 +112,27 @@ export function Canvas({
 // section so the drag still does something useful.
 // =============================================================================
 function SectionPresetDropZone() {
-  const { state, dispatch } = usePageBuilder();
-  const [isOver, setIsOver] = useState(false);
-
-  const handleDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
-    if (!e.dataTransfer.types.includes(PRESET_DRAG_MIME)) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = "copy";
-    setIsOver(true);
-  }, []);
-
-  const handleDragLeave = useCallback(() => setIsOver(false), []);
-
-  const handleDrop = useCallback(
-    (e: React.DragEvent<HTMLDivElement>) => {
-      setIsOver(false);
-      const presetId = e.dataTransfer.getData(PRESET_DRAG_MIME);
-      if (!presetId) return;
-      e.preventDefault();
-      const preset = getPresetById(presetId);
-      if (!preset) return;
-      const ctx = { defaultPlaylistId: state.defaultPlaylistId };
-      if (preset.kind === "section") {
-        dispatch({ type: "addSection", section: preset.build(ctx), select: true });
-        return;
-      }
-      const last = state.sections[state.sections.length - 1];
-      const column = last?.columns[0];
-      if (!last || !column) return;
-      dispatch({
-        type: "addBlock",
-        sectionId: last.id,
-        columnId: column.id,
-        block: preset.build(ctx),
-        select: true,
-      });
-    },
-    [state.sections, state.defaultPlaylistId, dispatch]
-  );
+  // Passive: the canvas root owns dragover/drop and tells us whether we are
+  // the zone nearest the pointer. See presetDrop.tsx for why.
+  const { ref, isActive, isDragging } = useDropZone({
+    id: "end-of-page",
+    kind: "end-of-page",
+  });
 
   return (
     <div
-      onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
-      onDrop={handleDrop}
+      ref={ref}
+      aria-hidden="true"
       className={cn(
-        "flex items-center justify-center gap-2 px-4 py-6 rounded-lg border border-dashed text-sm transition-colors",
-        isOver
-          ? "border-[var(--color-brand-red)] bg-[var(--color-brand-red-muted)] text-[var(--color-brand-red)]"
-          : "border-theme text-theme-muted"
+        "flex items-center justify-center gap-2 px-4 py-6 rounded-lg border border-dashed text-sm transition-all",
+        isActive
+          ? "border-[var(--color-brand-red)] bg-[var(--color-brand-red-muted)] text-[var(--color-brand-red)] ring-2 ring-[var(--color-brand-red)]"
+          : isDragging
+            ? "border-theme text-theme-secondary"
+            : "border-theme text-theme-muted opacity-60"
       )}
     >
-      Drop a section here to add it to the page
+      {isActive ? "Release to add it here" : "Drop a section here to add it to the page"}
     </div>
   );
 }
@@ -674,6 +648,40 @@ function LobbyCanvas({
     // handleDragEnd classifies by inspecting `active.id` against the
     // sections array. Nested DndContexts previously caused section
     // drags to be swallowed by the inner block context.
+    // One place that turns "preset X landed on zone Y" into a dispatch. The
+    // provider has already worked out which zone was nearest the pointer.
+    const handleDropPreset = (presetId: string, zone: PresetDropZone) => {
+      const preset = getPresetById(presetId);
+      if (!preset) return;
+      const ctx = { defaultPlaylistId: state.defaultPlaylistId };
+
+      if (preset.kind === "section") {
+        dispatch({ type: "addSection", section: preset.build(ctx), select: true });
+        return;
+      }
+
+      // A block preset needs a column. Use the one it was dropped on; if it
+      // landed on the end-of-page zone, fall back to the last column so the
+      // drag still does something rather than silently failing.
+      let target =
+        zone.kind === "column"
+          ? { sectionId: zone.sectionId, columnId: zone.columnId }
+          : null;
+      if (!target) {
+        const last = state.sections[state.sections.length - 1];
+        const column = last?.columns[0];
+        if (!last || !column) return;
+        target = { sectionId: last.id, columnId: column.id };
+      }
+      dispatch({
+        type: "addBlock",
+        sectionId: target.sectionId,
+        columnId: target.columnId,
+        block: preset.build(ctx),
+        select: true,
+      });
+    };
+
     return (
       <DndContext
         id="page-builder-canvas"
@@ -682,8 +690,14 @@ function LobbyCanvas({
         onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
       >
-        <div className="space-y-4">{innerContent}</div>
-        {isEditing && <SectionPresetDropZone />}
+        <PresetDropProvider
+          mime={PRESET_DRAG_MIME}
+          enabled={isEditing}
+          onDropPreset={handleDropPreset}
+        >
+          <div className="space-y-4">{innerContent}</div>
+          {isEditing && <SectionPresetDropZone />}
+        </PresetDropProvider>
         <DragOverlay>
           {activeBlock && (
             <div className="opacity-80 rotate-2 scale-105">

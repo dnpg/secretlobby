@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from "react";
+import { useDropZone } from "./presetDrop";
 import { cn } from "@secretlobby/ui";
 import { useDroppable } from "@dnd-kit/core";
 import type { BlockContent, BlockType, Column } from "../state/types";
@@ -12,6 +13,8 @@ import { BlockListSurface } from "./BlockListSurface";
 // shared with CardBlock so cards behave like mini-columns.
 export interface ColumnComponentProps {
   column: Column;
+  /** Owning section — the preset drop zone needs it to dispatch addBlock. */
+  sectionId: string;
   index: number;
   totalColumns: number;
   isParentSelected: boolean;
@@ -38,6 +41,7 @@ export interface ColumnComponentProps {
 
 export function ColumnComponent({
   column,
+  sectionId,
   index,
   totalColumns,
   isSelected,
@@ -85,51 +89,17 @@ export function ColumnComponent({
   // bigger restructure. Native dragover/drop events are a different browser
   // mechanism dnd-kit's pointer sensors don't listen for, so the two never
   // conflict.
-  const [isPresetOver, setIsPresetOver] = useState(false);
-
-  const handlePresetDragOver = useCallback(
-    (e: React.DragEvent<HTMLDivElement>) => {
-      if (!isEditing) return;
-      if (!e.dataTransfer.types.includes(PRESET_DRAG_MIME)) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = "copy";
-      setIsPresetOver(true);
-    },
-    [isEditing]
-  );
-
-  const handlePresetDragLeave = useCallback(() => {
-    setIsPresetOver(false);
-  }, []);
-
-  const handlePresetDrop = useCallback(
-    (e: React.DragEvent<HTMLDivElement>) => {
-      setIsPresetOver(false);
-      if (!isEditing) return;
-      const presetId = e.dataTransfer.getData(PRESET_DRAG_MIME);
-      if (!presetId) return;
-      e.preventDefault();
-      const preset = getPresetById(presetId);
-      // Section presets don't make sense dropped into a single column — the
-      // canvas's end-of-page drop zone handles those (see Canvas.tsx).
-      if (!preset || preset.kind !== "block") return;
-      const parentSection = state.sections.find((s) =>
-        s.columns.some((c) => c.id === column.id)
-      );
-      if (!parentSection) return;
-      const block = preset.build({
-        defaultPlaylistId: state.defaultPlaylistId,
-      });
-      dispatch({
-        type: "addBlock",
-        sectionId: parentSection.id,
-        columnId: column.id,
-        block,
-        select: true,
-      });
-    },
-    [isEditing, state.sections, state.defaultPlaylistId, dispatch, column.id]
-  );
+  // Passive drop zone: the canvas root owns dragover/drop and resolves which
+  // zone is nearest the pointer. Handling it here meant a column full of
+  // blocks was almost entirely covered by its own children — dragover fires on
+  // the deepest element, so unless the user hit the bare strip around the
+  // blocks, nothing happened. See canvas/presetDrop.tsx.
+  const { ref: presetDropRef, isActive: isPresetOver } = useDropZone({
+    id: `column:${column.id}`,
+    kind: "column",
+    sectionId,
+    columnId: column.id,
+  });
 
   if (columnHidden) return null;
 
@@ -144,9 +114,6 @@ export function ColumnComponent({
             }
           : undefined
       }
-      onDragOver={handlePresetDragOver}
-      onDragLeave={handlePresetDragLeave}
-      onDrop={handlePresetDrop}
       className={cn(
         "rounded transition-all min-h-[80px] relative",
         showColumnUi && "cursor-pointer",
