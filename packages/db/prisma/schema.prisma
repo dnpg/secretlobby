@@ -35,6 +35,26 @@ enum SubscriptionTier {
   ENTERPRISE
 }
 
+enum AccountStatus {
+  ACTIVE
+  SUSPENDED // Platform staff disabled it: console login and lobbies are blocked
+}
+
+enum LobbyTeamInviteStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+  EXPIRED
+}
+
+enum LobbyTransferStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  CANCELLED
+  EXPIRED
+}
+
 enum SubscriptionStatus {
   ACTIVE
   PAST_DUE
@@ -63,17 +83,17 @@ enum EmbedProvider {
 }
 
 enum ViolationStatus {
-  ACTIVE   // Currently tracking violations
+  ACTIVE // Currently tracking violations
   RESOLVED // User succeeded after violations
-  BLOCKED  // IP is blocked
-  EXPIRED  // Violations aged out
+  BLOCKED // IP is blocked
+  EXPIRED // Violations aged out
 }
 
 enum InvitationStatus {
-  PENDING   // Not yet used
-  USED      // Account created
-  EXPIRED   // Time expired
-  REVOKED   // Admin revoked
+  PENDING // Not yet used
+  USED // Account created
+  EXPIRED // Time expired
+  REVOKED // Admin revoked
 }
 
 enum AdminNotificationType {
@@ -96,24 +116,27 @@ enum FeedbackStatus {
 
 /// Staff can access super-admin. Independent of Account; same User can be staff and/or in band accounts.
 enum StaffRole {
-  OWNER  // Can manage staff and full super-admin access
-  ADMIN  // Full super-admin access, cannot manage staff
+  OWNER // Can manage staff and full super-admin access
+  ADMIN // Full super-admin access, cannot manage staff
 }
 
 /// Who is allowed to enter a Lobby. Composes with identity flags
 /// (identityEmail / identityGoogle / passwordRequired) on the Lobby row.
 enum LobbyAccessPolicy {
-  PUBLIC           // Anyone (subject to optional password gate)
-  EMAIL_REQUIRED   // Must provide email (+ optional password gate)
-  INVITE_ONLY      // Only emails on the LobbyUser invite list
+  PUBLIC // Anyone (subject to optional password gate)
+  EMAIL_REQUIRED // Must provide email (+ optional password gate)
+  INVITE_ONLY // Only emails on the LobbyUser invite list
   DOMAIN_ALLOWLIST // Only emails whose domain matches Lobby.allowedDomains
+  REQUEST_ACCESS // Anyone may ask; an admin approves before they get in
 }
 
 /// LobbyUser lifecycle. PENDING = invited but never signed in. ACTIVE =
 /// has successfully consumed at least one magic link or Google sign-in.
 enum LobbyUserStatus {
-  PENDING
-  ACTIVE
+  REQUESTED // Visitor asked for access (REQUEST_ACCESS policy); awaiting review
+  PENDING // Admin invited them; they have not signed in yet
+  ACTIVE // Signed in at least once
+  DENIED // Admin rejected the request; keeps them off the invite list
 }
 
 // ============================================================================
@@ -124,6 +147,12 @@ model Account {
   id   String @id @default(cuid())
   name String // Organization/Band name
   slug String @unique // Subdomain: {slug}.secretlobby.co
+
+  // Platform status. SUSPENDED blocks console sign-in for every member and
+  // makes the account's lobbies unreachable — set by super-admin only.
+  status        AccountStatus @default(ACTIVE)
+  suspendedAt   DateTime?
+  suspendReason String?
 
   // Subscription & Billing
   subscriptionTier SubscriptionTier @default(FREE)
@@ -145,6 +174,9 @@ model Account {
   paymentMethods PaymentMethod[]
   paymentHistory PaymentHistory[]
   feedback       Feedback[]
+  teamInvites    LobbyTeamInvite[]
+  transfersOut   LobbyTransfer[]   @relation("LobbyTransferFrom")
+  transfersIn    LobbyTransfer[]   @relation("LobbyTransferTo")
   swatches       Swatch[]
   teamRoles      TeamRole[]
   defaultLobbyId String? // Reference to the default lobby
@@ -157,9 +189,9 @@ model Account {
 // ============================================================================
 
 model Swatch {
-  id        String   @id @default(cuid())
+  id        String  @id @default(cuid())
   accountId String
-  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  account   Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
 
   // User-supplied label shown in the saved-swatches grid.
   name  String
@@ -207,13 +239,16 @@ model User {
   lastLoginAt DateTime?
 
   // Relations
-  accounts          AccountUser[]
-  sessions          Session[]
-  staff             Staff?
-  feedback          Feedback[]
-  invitedLobbyUsers LobbyUser[]   @relation("LobbyUserInvitedBy")
-  teamMemberships   LobbyTeamMember[]
-  addedTeamMembers  LobbyTeamMember[] @relation("TeamMemberAddedBy")
+  accounts           AccountUser[]
+  sessions           Session[]
+  staff              Staff?
+  feedback           Feedback[]
+  invitedLobbyUsers  LobbyUser[]       @relation("LobbyUserInvitedBy")
+  reviewedLobbyUsers LobbyUser[]       @relation("LobbyUserReviewedBy")
+  sentTeamInvites    LobbyTeamInvite[] @relation("TeamInviteInvitedBy")
+  requestedTransfers LobbyTransfer[]   @relation("LobbyTransferRequestedBy")
+  teamMemberships    LobbyTeamMember[]
+  addedTeamMembers   LobbyTeamMember[] @relation("TeamMemberAddedBy")
 
   @@index([email])
 }
@@ -297,7 +332,7 @@ model Lobby {
 
   // Basic info
   name        String // Internal name
-  slug        String @unique // Subdomain handle: {slug}.secretlobby.co
+  slug        String  @unique // Subdomain handle: {slug}.secretlobby.co
   title       String? // Public title
   description String? // Public description
 
@@ -325,12 +360,12 @@ model Lobby {
   // PUBLIC, at least one of identityEmail / identityGoogle must be true,
   // otherwise we have no way to identify the visitor.
   password         String? // Encrypted shared password (see @secretlobby/auth/lobby-password)
-  requiresAuth     Boolean @default(false)
+  requiresAuth     Boolean           @default(false)
   accessPolicy     LobbyAccessPolicy @default(PUBLIC)
-  identityEmail    Boolean @default(false)
-  identityGoogle   Boolean @default(false)
-  passwordRequired Boolean @default(false)
-  allowedDomains   String[] @default([]) // e.g. ["acme.com", "partner.io"] — only consulted when accessPolicy = DOMAIN_ALLOWLIST
+  identityEmail    Boolean           @default(false)
+  identityGoogle   Boolean           @default(false)
+  passwordRequired Boolean           @default(false)
+  allowedDomains   String[]          @default([]) // e.g. ["acme.com", "partner.io"] — only consulted when accessPolicy = DOMAIN_ALLOWLIST
 
   // Content & Settings (JSON)
   // Includes: theme, background, banner, playlist, band info, etc.
@@ -355,6 +390,8 @@ model Lobby {
   playlists           Playlist[]
   lobbyUsers          LobbyUser[]
   teamMembers         LobbyTeamMember[]
+  teamInvites         LobbyTeamInvite[]
+  transfers           LobbyTransfer[]
   rateLimitViolations RateLimitViolation[] @relation("LobbyViolations")
   backgroundMedia     Media?               @relation("LobbyBackground", fields: [backgroundMediaId], references: [id], onDelete: SetNull)
   backgroundMediaDark Media?               @relation("LobbyBackgroundDark", fields: [backgroundMediaDarkId], references: [id], onDelete: SetNull)
@@ -397,6 +434,13 @@ model LobbyUser {
   magicLinkExpiresAt DateTime?
   magicLinkSentAt    DateTime?
 
+  // Request-access metadata (accessPolicy = REQUEST_ACCESS)
+  requestedAt      DateTime?
+  requestName      String?
+  requestMessage   String?
+  reviewedAt       DateTime?
+  reviewedByUserId String?
+
   // Audit
   invitedByUserId String? // Admin User who added this row, if any
   invitedAt       DateTime?
@@ -405,10 +449,12 @@ model LobbyUser {
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
-  lobby       Lobby @relation(fields: [lobbyId], references: [id], onDelete: Cascade)
-  invitedBy   User? @relation("LobbyUserInvitedBy", fields: [invitedByUserId], references: [id], onDelete: SetNull)
+  lobby      Lobby @relation(fields: [lobbyId], references: [id], onDelete: Cascade)
+  invitedBy  User? @relation("LobbyUserInvitedBy", fields: [invitedByUserId], references: [id], onDelete: SetNull)
+  reviewedBy User? @relation("LobbyUserReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
 
   @@unique([lobbyId, email])
+  @@index([lobbyId, status])
   @@index([lobbyId])
   @@index([email])
   @@index([googleSub])
@@ -529,29 +575,37 @@ model Media {
   id        String @id @default(cuid())
   accountId String
 
-  filename  String       // Original filename
-  key       String       // R2 object key (empty for embeds)
-  mimeType  String       // e.g. "image/jpeg"
-  size      Int          // File size in bytes
-  type      MediaType
+  filename String // Original filename
+  key      String // R2 object key (empty for embeds)
+  mimeType String // e.g. "image/jpeg"
+  size     Int // File size in bytes
+  type     MediaType
 
-  width     Int?         // Image-only
-  height    Int?         // Image-only
-  duration  Int?         // Audio/Video duration in seconds
-  alt       String?      // User-editable alt text (also used for search)
+  width    Int? // Image-only
+  height   Int? // Image-only
+  duration Int? // Audio/Video duration in seconds
+  alt      String? // User-editable alt text (also used for search)
 
   // Audio processing
   hlsReady      Boolean @default(false)
-  waveformPeaks Json?   // number[] — pre-computed waveform peak amplitudes
-  metadata      Json?   // Additional metadata (e.g. audio codec info)
+  waveformPeaks Json? // number[] — pre-computed waveform peak amplitudes
+  metadata      Json? // Additional metadata (e.g. audio codec info)
 
-  provider  EmbedProvider?  // YouTube or Vimeo
-  embedUrl  String?         // Full embed URL
+  // AES-128 HLS. `hlsKey` is the segment key encrypted at rest with the
+  // MEDIA_KEY_ENCRYPTION_KEY_* keyring (same envelope as Lobby.password);
+  // it is served only to an authenticated visitor, never written to R2.
+  hlsKey         String?
+  hlsKeyVersion  Int?
+  // Audio lives in the private bucket once migrated off the public CDN.
+  privateStorage Boolean @default(false)
+
+  provider EmbedProvider? // YouTube or Vimeo
+  embedUrl String? // Full embed URL
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  account   Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
 
   // Inverse relations (Lobby media slots)
   lobbyBackgrounds     Lobby[] @relation("LobbyBackground")
@@ -562,8 +616,8 @@ model Media {
   lobbyProfileDarks    Lobby[] @relation("LobbyProfileDark")
 
   // Inverse relations (Tracks using this media as audio or cover)
-  tracks       Track[] @relation("TrackAudioMedia")
-  trackCovers  Track[] @relation("TrackCoverMedia")
+  tracks      Track[] @relation("TrackAudioMedia")
+  trackCovers Track[] @relation("TrackCoverMedia")
 
   @@index([accountId, type])
   @@index([accountId, createdAt])
@@ -605,7 +659,7 @@ model AuditLog {
 // ============================================================================
 
 model Subscription {
-  id        String @id @default(cuid())
+  id        String  @id @default(cuid())
   accountId String
   account   Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
 
@@ -617,29 +671,29 @@ model Subscription {
   // Linked SubscriptionPlan (preferred source of truth for tier/limits).
   // Kept optional for backward-compat with rows created before plan
   // catalog existed; new writes always populate it.
-  planId    String?
-  plan      SubscriptionPlan? @relation(fields: [planId], references: [id])
+  planId String?
+  plan   SubscriptionPlan? @relation(fields: [planId], references: [id])
 
   // Subscription details. `tier` is a legacy enum mirror of `plan.slug`
   // — keep it in sync so existing code that reads `account.subscriptionTier`
   // keeps working until everything has migrated to plan-based lookups.
-  tier                SubscriptionTier
-  status              SubscriptionStatus @default(ACTIVE)
-  billingPeriod       String?            // 'monthly' or 'yearly'
+  tier          SubscriptionTier
+  status        SubscriptionStatus @default(ACTIVE)
+  billingPeriod String? // 'monthly' or 'yearly'
 
   // Stripe price the subscription is currently billed on. Used to detect
   // plan changes from Stripe-initiated updates (Customer Portal, retries).
-  gatewayPriceId      String?
+  gatewayPriceId String?
 
   // Billing cycle
-  currentPeriodStart  DateTime
-  currentPeriodEnd    DateTime
-  cancelAtPeriodEnd   Boolean  @default(false)
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  cancelAtPeriodEnd  Boolean  @default(false)
 
   // Out-of-order webhook protection. Stamp of the most recent Stripe
   // event we have applied to this row. Older events (by event.created)
   // are dropped — see packages/payments/src/billing/webhook.server.ts.
-  lastEventAt         DateTime?
+  lastEventAt DateTime?
 
   // Timestamps
   createdAt DateTime @default(now())
@@ -656,18 +710,18 @@ model Subscription {
 // ============================================================================
 
 model PaymentMethod {
-  id        String @id @default(cuid())
+  id        String  @id @default(cuid())
   accountId String
   account   Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
 
   // Gateway info
-  gatewayId               String
-  gatewayPaymentMethodId  String
+  gatewayId              String
+  gatewayPaymentMethodId String
 
   // Card details (for display only - no sensitive data)
-  type        String    // 'card', 'paypal', 'bank_account'
+  type        String // 'card', 'paypal', 'bank_account'
   last4       String?
-  brand       String?   // 'visa', 'mastercard', etc.
+  brand       String? // 'visa', 'mastercard', etc.
   expiryMonth Int?
   expiryYear  Int?
 
@@ -693,14 +747,14 @@ model PaymentHistory {
   gatewayPaymentId String
 
   // Payment details
-  amount      Int           // In cents
+  amount      Int // In cents
   currency    String        @default("usd")
   status      PaymentStatus
   description String?
 
   // URLs for receipts/invoices
-  invoiceUrl  String?
-  receiptUrl  String?
+  invoiceUrl String?
+  receiptUrl String?
 
   createdAt DateTime @default(now())
 
@@ -713,20 +767,20 @@ model PaymentHistory {
 // ============================================================================
 
 model SystemSettings {
-  id    String @id @default("default") // Singleton - always "default"
+  id String @id @default("default") // Singleton - always "default"
 
   // Payment Gateway Configuration
-  enabledGateways  String[] @default(["stripe"]) // ['stripe', 'paypal']
-  defaultGateway   String   @default("stripe")
+  enabledGateways String[] @default(["stripe"]) // ['stripe', 'paypal']
+  defaultGateway  String   @default("stripe")
 
   // Platform Settings
-  platformName     String   @default("SecretLobby")
-  supportEmail     String   @default("support@secretlobby.co")
+  platformName String @default("SecretLobby")
+  supportEmail String @default("support@secretlobby.co")
 
   // Feature Flags
-  allowSignups     Boolean  @default(true)
-  maintenanceMode  Boolean  @default(false)
-  prelaunchMode    Boolean  @default(false)
+  allowSignups    Boolean @default(true)
+  maintenanceMode Boolean @default(false)
+  prelaunchMode   Boolean @default(false)
 
   // Page Builder
   // When true, the page-builder's per-section grid-template-columns inputs
@@ -741,7 +795,7 @@ model SystemSettings {
 
   // Favicon & Web Manifest Configuration (JSON)
   // Contains: sourceKey, generatedAt, manifestName, manifestShortName, themeColor, bgColor, display
-  faviconConfig    Json     @default("{}")
+  faviconConfig Json @default("{}")
 
   // Timestamps
   createdAt DateTime @default(now())
@@ -759,14 +813,14 @@ model SystemSettings {
 // Non-sensitive, publicly-exposable values (publishable keys, mode flags) live
 // in the plaintext `config` JSON so the UI can read them without decryption.
 model Integration {
-  id          String  @id @default(cuid())
-  handle      String  @unique // Stable machine key, e.g. "stripe"
-  name        String // Display name, e.g. "Stripe"
-  provider    String // Provider family, e.g. "stripe"
+  id       String @id @default(cuid())
+  handle   String @unique // Stable machine key, e.g. "stripe"
+  name     String // Display name, e.g. "Stripe"
+  provider String // Provider family, e.g. "stripe"
 
   // Lifecycle: pending_setup -> active -> error / disconnected
-  status      String  @default("pending_setup")
-  enabled     Boolean @default(false)
+  status  String  @default("pending_setup")
+  enabled Boolean @default(false)
 
   // Non-sensitive settings (publishableKey, mode, accountId, ...)
   config      Json    @default("{}")
@@ -836,12 +890,12 @@ model IntegrationEntity {
 // ============================================================================
 
 model SubscriptionPlan {
-  id          String  @id @default(cuid())
+  id String @id @default(cuid())
 
   // Plan Identity
-  name        String           // Display name (e.g., "Starter")
-  slug        String  @unique  // Internal identifier (e.g., "STARTER")
-  description String?          // Short description
+  name        String // Display name (e.g., "Starter")
+  slug        String  @unique // Internal identifier (e.g., "STARTER")
+  description String? // Short description
 
   // Pricing (in cents)
   priceMonthly Int    @default(0)
@@ -849,25 +903,25 @@ model SubscriptionPlan {
   currency     String @default("usd")
 
   // External Gateway Price IDs
-  stripePriceMonthly String?  // Stripe price ID for monthly
-  stripePriceYearly  String?  // Stripe price ID for yearly
-  paypalPlanMonthly  String?  // PayPal plan ID for monthly
-  paypalPlanYearly   String?  // PayPal plan ID for yearly
+  stripePriceMonthly String? // Stripe price ID for monthly
+  stripePriceYearly  String? // Stripe price ID for yearly
+  paypalPlanMonthly  String? // PayPal plan ID for monthly
+  paypalPlanYearly   String? // PayPal plan ID for yearly
 
   // Features (JSON array of feature strings)
   features Json @default("[]")
 
   // Limits
-  maxSongs     Int     @default(5)     // Max songs allowed
-  maxLobbies   Int     @default(1)     // Max lobbies allowed
-  maxStorage   Int     @default(100)   // Max storage in MB
+  maxSongs     Int     @default(5) // Max songs allowed
+  maxLobbies   Int     @default(1) // Max lobbies allowed
+  maxStorage   Int     @default(100) // Max storage in MB
   customDomain Boolean @default(false) // Allow custom domains
   apiAccess    Boolean @default(false) // Allow API access
 
   // Display
-  highlighted Boolean @default(false)  // Show as "Most Popular"
-  position    Int     @default(0)      // Sort order
-  isActive    Boolean @default(true)   // Show in pricing page
+  highlighted Boolean @default(false) // Show as "Most Popular"
+  position    Int     @default(0) // Sort order
+  isActive    Boolean @default(true) // Show in pricing page
 
   // Timestamps
   createdAt DateTime @default(now())
@@ -897,24 +951,24 @@ model SubscriptionPlan {
 /// Failed rows stay PENDING so the next retry can resume work — Stripe
 /// will keep redelivering until we ack 2xx.
 model StripeWebhookEvent {
-  id          String   @id @default(cuid())
+  id String @id @default(cuid())
 
   /// 'stripe' for now. Future-proofed for paypal etc.
-  gatewayId   String
+  gatewayId String
 
   /// The external event id from the gateway (e.g. "evt_..." for Stripe).
-  eventId     String
+  eventId String
 
   /// The Stripe event type string (e.g. "customer.subscription.updated").
   /// Stored verbatim so we can audit which event types we have seen.
-  eventType   String
+  eventType String
 
   /// Stripe event creation timestamp. Used both for ordering and for
   /// log/audit purposes. Wall-clock from Stripe, not from us.
   eventCreatedAt DateTime
 
   /// When we first received the event (insert time on our side).
-  receivedAt  DateTime @default(now())
+  receivedAt DateTime @default(now())
 
   /// When we finished applying the event. NULL means we crashed or errored
   /// after the idempotency insert but before commit — the next retry will
@@ -924,7 +978,7 @@ model StripeWebhookEvent {
 
   /// Optional last-error message for debugging failed deliveries.
   /// Never contains request body / signature material.
-  error       String?
+  error String?
 
   @@unique([gatewayId, eventId])
   @@index([eventType])
@@ -936,12 +990,12 @@ model StripeWebhookEvent {
 // ============================================================================
 
 model RateLimitViolation {
-  id             String          @id @default(cuid())
+  id String @id @default(cuid())
 
   // Identification
-  ipAddress      String
-  endpoint       String          // "login", "lobby-password", "signup", etc.
-  resourceId     String?         // Lobby ID, account ID, etc.
+  ipAddress  String
+  endpoint   String // "login", "lobby-password", "signup", etc.
+  resourceId String? // Lobby ID, account ID, etc.
 
   // Tracking
   violationCount Int             @default(1)
@@ -951,15 +1005,15 @@ model RateLimitViolation {
   status         ViolationStatus @default(ACTIVE)
 
   // Additional Context
-  userAgent      String?
-  metadata       Json?           // Any additional context (geo, fingerprint, etc.)
+  userAgent String?
+  metadata  Json? // Any additional context (geo, fingerprint, etc.)
 
   // Timestamps
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   // Relations
-  lobby          Lobby?          @relation("LobbyViolations", fields: [resourceId], references: [id], onDelete: Cascade)
+  lobby Lobby? @relation("LobbyViolations", fields: [resourceId], references: [id], onDelete: Cascade)
 
   @@index([ipAddress, endpoint, resourceId])
   @@index([status, lockoutUntil])
@@ -975,11 +1029,11 @@ model InterestedPerson {
   id           String      @id @default(cuid())
   email        String      @unique
   name         String?
-  source       String?     // e.g., "marketing-hero", "marketing-cta"
+  source       String? // e.g., "marketing-hero", "marketing-cta"
   ipAddress    String?
   userAgent    String?
-  inviteSentAt DateTime?   // When invite was sent
-  convertedAt  DateTime?   // When they signed up
+  inviteSentAt DateTime? // When invite was sent
+  convertedAt  DateTime? // When they signed up
   createdAt    DateTime    @default(now())
   updatedAt    DateTime    @updatedAt
   invitation   Invitation?
@@ -993,19 +1047,19 @@ model InterestedPerson {
 // ============================================================================
 
 model Invitation {
-  id                 String           @id @default(cuid())
-  email              String           @unique
-  code               String           @unique  // 64-char secure token
-  status             InvitationStatus @default(PENDING)
+  id                 String            @id @default(cuid())
+  email              String            @unique
+  code               String            @unique // 64-char secure token
+  status             InvitationStatus  @default(PENDING)
   sentAt             DateTime?
   usedAt             DateTime?
-  expiresAt          DateTime         // Default 7 days from creation
-  sentBy             String?          // Admin user ID
+  expiresAt          DateTime // Default 7 days from creation
+  sentBy             String? // Admin user ID
   note               String?
-  interestedPersonId String?          @unique
+  interestedPersonId String?           @unique
   interestedPerson   InterestedPerson? @relation(fields: [interestedPersonId], references: [id], onDelete: SetNull)
-  createdAt          DateTime         @default(now())
-  updatedAt          DateTime         @updatedAt
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
 
   @@index([email])
   @@index([code])
@@ -1020,7 +1074,7 @@ model Invitation {
 model EmailHtmlElement {
   id        String   @id @default(cuid())
   key       String   @unique // e.g. "header", "footer"
-  name      String   // Display name
+  name      String // Display name
   html      String   @db.Text // Inline-styled HTML safe for all email clients
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1035,8 +1089,8 @@ model EmailHtmlElement {
 model EmailTemplate {
   id        String   @id @default(cuid())
   key       String   @unique // e.g. "invitation", "email_verification", "password_reset"
-  name      String   // Display name
-  subject   String   // Subject line; supports {{placeholders}}
+  name      String // Display name
+  subject   String // Subject line; supports {{placeholders}}
   bodyHtml  String   @db.Text // Body only (header/footer wrapped at send time); inline styles, table-based
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1076,10 +1130,10 @@ model Feedback {
 model FeedbackAttachment {
   id         String   @id @default(cuid())
   feedbackId String
-  filename   String   // Original filename
-  key        String   // R2 object key
+  filename   String // Original filename
+  key        String // R2 object key
   mimeType   String
-  size       Int      // File size in bytes
+  size       Int // File size in bytes
   createdAt  DateTime @default(now())
 
   // Relations
@@ -1093,7 +1147,7 @@ model FeedbackAttachment {
 // ============================================================================
 
 model TeamRole {
-  id        String   @id @default(cuid())
+  id        String @id @default(cuid())
   accountId String
   name      String
 
@@ -1108,6 +1162,7 @@ model TeamRole {
 
   account Account           @relation(fields: [accountId], references: [id], onDelete: Cascade)
   members LobbyTeamMember[]
+  invites LobbyTeamInvite[]
 
   @@unique([accountId, name])
   @@index([accountId])
@@ -1118,10 +1173,14 @@ model TeamRole {
 // ============================================================================
 
 model LobbyTeamMember {
-  id        String @id @default(cuid())
-  lobbyId   String
-  userId    String
-  roleId    String
+  id      String @id @default(cuid())
+  lobbyId String
+  userId  String
+  roleId  String
+
+  // Co-owner: full control of this lobby regardless of `role`, and may manage
+  // other owners. The account's own OWNER/ADMIN always outranks this.
+  isOwner Boolean @default(false)
 
   addedById String?
   addedAt   DateTime @default(now())
@@ -1139,6 +1198,67 @@ model LobbyTeamMember {
   @@index([userId])
 }
 
+// Pending invitation for someone to join a lobby's team. Unlike
+// LobbyTeamMember this does not require the invitee to have a User row yet —
+// accepting creates the User (via signup), the AccountUser membership and the
+// LobbyTeamMember in one step.
+model LobbyTeamInvite {
+  id        String  @id @default(cuid())
+  lobbyId   String
+  accountId String // Denormalized from the lobby so accept can scope without a join
+  email     String // Lowercased before write
+  roleId    String?
+  isOwner   Boolean @default(false)
+
+  token     String                @unique // crypto.randomBytes(32).toString("hex")
+  status    LobbyTeamInviteStatus @default(PENDING)
+  expiresAt DateTime
+
+  invitedById String?
+  acceptedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  lobby     Lobby     @relation(fields: [lobbyId], references: [id], onDelete: Cascade)
+  account   Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  role      TeamRole? @relation(fields: [roleId], references: [id], onDelete: SetNull)
+  invitedBy User?     @relation("TeamInviteInvitedBy", fields: [invitedById], references: [id], onDelete: SetNull)
+
+  @@unique([lobbyId, email])
+  @@index([lobbyId])
+  @@index([accountId])
+  @@index([email])
+}
+
+// Hand a lobby to another account. The recipient must accept, and the lobby
+// only moves on acceptance — so a transfer can never silently take a lobby
+// away from an account that is still using it.
+model LobbyTransfer {
+  id            String  @id @default(cuid())
+  lobbyId       String
+  fromAccountId String
+  toEmail       String // Lowercased; who was asked
+  toAccountId   String? // Set on acceptance: the account they chose
+
+  token     String              @unique
+  status    LobbyTransferStatus @default(PENDING)
+  expiresAt DateTime
+
+  requestedById String?
+  resolvedAt    DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  lobby       Lobby    @relation(fields: [lobbyId], references: [id], onDelete: Cascade)
+  fromAccount Account  @relation("LobbyTransferFrom", fields: [fromAccountId], references: [id], onDelete: Cascade)
+  toAccount   Account? @relation("LobbyTransferTo", fields: [toAccountId], references: [id], onDelete: SetNull)
+  requestedBy User?    @relation("LobbyTransferRequestedBy", fields: [requestedById], references: [id], onDelete: SetNull)
+
+  @@index([lobbyId])
+  @@index([fromAccountId])
+  @@index([toEmail])
+}
+
 // ============================================================================
 // ANALYTICS EVENT (First-party lobby event ingest)
 // ============================================================================
@@ -1149,9 +1269,9 @@ model LobbyTeamMember {
 // land in Phase-2.
 
 model AnalyticsEvent {
-  id         String   @id @default(cuid())
+  id         String    @id @default(cuid())
   // Server-stamped time-of-ingest. Always present; primary sort key.
-  occurredAt DateTime @default(now())
+  occurredAt DateTime  @default(now())
   // Browser-side timestamp the client claimed when emitting the event;
   // optional and unreliable, kept for ordering bursts within a session.
   clientTs   DateTime?
@@ -1160,17 +1280,17 @@ model AnalyticsEvent {
   // lookup. Client-supplied lobbyId is trusted only until Phase-2 (customer
   // dashboards), at which point the server enforces it from the request's
   // tenant context.
-  accountId  String?
-  lobbyId    String?
+  accountId String?
+  lobbyId   String?
 
   // First-party visitor / session identifiers, set in HttpOnly cookies
   // (sl_visitor: 1y, sl_session: 30min sliding). Always present from the
   // ingest endpoint — even the first hit mints both.
-  sessionId  String
-  visitorId  String
+  sessionId String
+  visitorId String
 
   // Optional logged-in lobby user (post password-gate); null for anonymous.
-  userId     String?
+  userId String?
 
   // Optional LobbyUser id — set when the visitor has been identified
   // via magic-link or Google sign-in (i.e. session.lobbyUserIds[lobbyId]
@@ -1182,22 +1302,22 @@ model AnalyticsEvent {
   // Event type — short string, e.g. "lobby_password_view", "login",
   // "audio_play", "audio_complete", "track_click". Kept open so new event
   // types don't need a migration.
-  eventType  String
+  eventType String
 
   // Optional track scope — set when the event is per-track (audio_play,
   // audio_complete, etc.).
-  trackId    String?
+  trackId String?
 
   // Request context, server-stamped.
-  path       String?
-  referrer   String?
-  userAgent  String?
+  path      String?
+  referrer  String?
+  userAgent String?
   // ISO-3166 country derived from cf-ipcountry (or equivalent) header at
   // ingest time. Never derived from external GeoIP calls on the hot path.
-  country    String?
+  country   String?
 
   // Free-form per-event payload (originally the second arg to trackEvent).
-  properties Json     @default("{}")
+  properties Json @default("{}")
 
   // Indexes:
   //  - (accountId, occurredAt): account-scoped time-range queries
