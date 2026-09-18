@@ -1,7 +1,7 @@
 import { Link, useFetcher } from "react-router";
 import { useEffect } from "react";
 import { toast } from "sonner";
-import { getSession } from "@secretlobby/auth";
+import { requireAdminSession } from "~/lib/auth.server";
 import type { Route } from "./+types/_layout.integrations";
 import {
   getAllIntegrations,
@@ -38,6 +38,9 @@ const CATALOG: CatalogEntry[] = [
 ];
 
 export async function loader({ request }: Route.LoaderArgs) {
+  await requireAdminSession(request);
+  const { getCsrfToken } = await import("@secretlobby/auth");
+
   const installed = await getAllIntegrations();
   const installedMap = Object.fromEntries(
     installed.map((i) => [
@@ -45,11 +48,14 @@ export async function loader({ request }: Route.LoaderArgs) {
       { enabled: i.enabled, status: i.status },
     ]),
   );
-  return { installedMap };
+  const csrfToken = await getCsrfToken(request);
+  return { installedMap, csrfToken };
 }
 
 export async function action({ request }: Route.ActionArgs) {
-  const { session } = await getSession(request);
+  const session = await requireAdminSession(request);
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
+  await csrfProtect(request);
 
   const formData = await request.formData();
   const intent = formData.get("intent");
@@ -112,7 +118,7 @@ function StatusBadge({
 }
 
 export default function IntegrationsPage({ loaderData }: Route.ComponentProps) {
-  const { installedMap } = loaderData;
+  const { installedMap, csrfToken } = loaderData;
   const fetcher = useFetcher<typeof action>();
   const isSubmitting = fetcher.state === "submitting";
 
@@ -184,6 +190,7 @@ export default function IntegrationsPage({ loaderData }: Route.ComponentProps) {
                   <fetcher.Form method="post">
                     <input type="hidden" name="intent" value="install" />
                     <input type="hidden" name="handle" value={entry.handle} />
+                    <input type="hidden" name="_csrf" value={csrfToken} />
                     <button
                       type="submit"
                       disabled={isSubmitting}

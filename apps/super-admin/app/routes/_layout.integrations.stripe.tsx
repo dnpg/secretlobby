@@ -1,7 +1,7 @@
 import { Link, useFetcher, redirect } from "react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { getSession, requireUserAuth, isAdmin } from "@secretlobby/auth";
+import { requireAdminSession } from "~/lib/auth.server";
 import type { Route } from "./+types/_layout.integrations.stripe";
 import {
   getIntegration,
@@ -43,27 +43,10 @@ function readConfig(raw: unknown): StripeConfig {
   return config;
 }
 
-// React Router does not run the parent `_layout` loader for a child route's
-// action request, so this route — which holds live payment credentials —
-// authorizes every request itself instead of inheriting the layout guard.
-async function requireAdminSession(request: Request) {
-  const { session } = await getSession(request);
-
-  try {
-    requireUserAuth(session, "/login");
-  } catch {
-    throw redirect("/login");
-  }
-
-  if (!isAdmin(session)) {
-    throw redirect("/login");
-  }
-
-  return session;
-}
-
 export async function loader({ request }: Route.LoaderArgs) {
   await requireAdminSession(request);
+  const { getCsrfToken } = await import("@secretlobby/auth");
+  const csrfToken = await getCsrfToken(request);
   const integration = await getIntegration(HANDLE);
   const config = readConfig(integration?.config);
   const creds = integration ? getDecryptedCredentials(integration) : {};
@@ -72,6 +55,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     : [];
 
   return {
+    csrfToken,
     installed: !!integration,
     enabled: integration?.enabled ?? false,
     status: integration?.status ?? "pending_setup",
@@ -137,6 +121,8 @@ async function verifyStripeKey(
 
 export async function action({ request }: Route.ActionArgs) {
   const session = await requireAdminSession(request);
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
+  await csrfProtect(request);
   const userId = session.userId;
 
   const formData = await request.formData();
@@ -343,6 +329,7 @@ export default function StripeIntegrationPage({
         <saveFetcher.Form method="post" className="space-y-5">
           <input type="hidden" name="intent" value="save" />
           <input type="hidden" name="enabled" value={enabled ? "true" : "false"} />
+          <input type="hidden" name="_csrf" value={data.csrfToken} />
 
           {/* Mode */}
           <div>
@@ -450,7 +437,10 @@ export default function StripeIntegrationPage({
             <button
               type="button"
               onClick={() =>
-                verifyFetcher.submit({ intent: "verify" }, { method: "post" })
+                verifyFetcher.submit(
+                  { intent: "verify", _csrf: data.csrfToken },
+                  { method: "post" },
+                )
               }
               disabled={isVerifying || !data.secrets.hasSecretKey}
               title={
@@ -546,6 +536,7 @@ export default function StripeIntegrationPage({
             }}
           >
             <input type="hidden" name="intent" value="uninstall" />
+            <input type="hidden" name="_csrf" value={data.csrfToken} />
             <button
               type="submit"
               className="px-4 py-2 rounded-lg border border-red-500/50 text-red-400 hover:bg-red-500/10 transition cursor-pointer"

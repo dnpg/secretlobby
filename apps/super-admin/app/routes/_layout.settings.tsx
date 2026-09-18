@@ -4,6 +4,7 @@ import { prisma } from "@secretlobby/db";
 import { getPublicUrl } from "@secretlobby/storage";
 import { useState, useRef, useEffect } from "react";
 import { toast } from "sonner";
+import { requireAdminSession } from "~/lib/auth.server";
 
 interface FaviconConfig {
   sourceKey?: string;
@@ -56,7 +57,10 @@ function getGatewayStatus() {
   };
 }
 
-export async function loader({}: Route.LoaderArgs) {
+export async function loader({ request }: Route.LoaderArgs) {
+  await requireAdminSession(request);
+  const { getCsrfToken } = await import("@secretlobby/auth");
+
   // Get or create system settings
   let settings = await prisma.systemSettings.findUnique({
     where: { id: "default" },
@@ -69,6 +73,7 @@ export async function loader({}: Route.LoaderArgs) {
   }
 
   const gatewayStatus = getGatewayStatus();
+  const csrfToken = await getCsrfToken(request);
 
   // Parse favicon config from JSON
   const faviconConfig = getConfig(settings.faviconConfig);
@@ -107,10 +112,15 @@ export async function loader({}: Route.LoaderArgs) {
       display: faviconConfig.display,
     },
     gatewayStatus,
+    csrfToken,
   };
 }
 
 export async function action({ request }: Route.ActionArgs) {
+  await requireAdminSession(request);
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
+  await csrfProtect(request);
+
   const formData = await request.formData();
   const intent = formData.get("intent");
 
@@ -182,7 +192,7 @@ export async function action({ request }: Route.ActionArgs) {
   return { success: false, message: "Unknown action" };
 }
 
-function FaviconSection({ favicon }: { favicon: {
+function FaviconSection({ favicon, csrfToken }: { favicon: {
   sourceKey: string | null;
   sourceUrl: string | null;
   previewUrl: string | null;
@@ -192,7 +202,7 @@ function FaviconSection({ favicon }: { favicon: {
   themeColor: string;
   bgColor: string;
   display: string;
-} }) {
+}; csrfToken: string }) {
   const [uploading, setUploading] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [savingManifest, setSavingManifest] = useState(false);
@@ -218,6 +228,7 @@ function FaviconSection({ favicon }: { favicon: {
     try {
       const formData = new FormData();
       formData.append("file", file);
+      formData.append("_csrf", csrfToken);
 
       const response = await fetch("/api/favicon/generate", {
         method: "POST",
@@ -266,7 +277,7 @@ function FaviconSection({ favicon }: { favicon: {
       const response = await fetch("/api/favicon/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ intent: "generate" }),
+        body: JSON.stringify({ intent: "generate", _csrf: csrfToken }),
       });
 
       const result = await response.json();
@@ -303,6 +314,7 @@ function FaviconSection({ favicon }: { favicon: {
           themeColor,
           bgColor,
           display,
+          _csrf: csrfToken,
         }),
       });
 
@@ -530,7 +542,7 @@ function FaviconSection({ favicon }: { favicon: {
 }
 
 export default function SettingsPage() {
-  const { settings, favicon, gatewayStatus } = useLoaderData<typeof loader>();
+  const { settings, favicon, gatewayStatus, csrfToken } = useLoaderData<typeof loader>();
   const fetcher = useFetcher();
 
   const isSubmitting = fetcher.state === "submitting";
@@ -551,7 +563,7 @@ export default function SettingsPage() {
 
       <div className="space-y-8">
         {/* Favicon & Web Manifest */}
-        <FaviconSection favicon={favicon} />
+        <FaviconSection favicon={favicon} csrfToken={csrfToken} />
 
         {/* Payment Gateways */}
         <div className="card p-6">
@@ -563,6 +575,7 @@ export default function SettingsPage() {
 
           <fetcher.Form method="post">
             <input type="hidden" name="intent" value="updateGateways" />
+            <input type="hidden" name="_csrf" value={csrfToken} />
 
             <div className="space-y-4">
               {/* Stripe */}
@@ -695,6 +708,7 @@ export default function SettingsPage() {
 
           <fetcher.Form method="post">
             <input type="hidden" name="intent" value="updatePlatform" />
+            <input type="hidden" name="_csrf" value={csrfToken} />
 
             <div className="space-y-4">
               <div>
@@ -786,6 +800,7 @@ export default function SettingsPage() {
 
           <fetcher.Form method="post">
             <input type="hidden" name="intent" value="updatePageBuilder" />
+            <input type="hidden" name="_csrf" value={csrfToken} />
 
             <div className="space-y-4">
               <label className="flex items-start gap-2">
@@ -829,6 +844,7 @@ export default function SettingsPage() {
 
           <fetcher.Form method="post">
             <input type="hidden" name="intent" value="updateFeedbackNotifications" />
+            <input type="hidden" name="_csrf" value={csrfToken} />
 
             <div className="space-y-4">
               <div>

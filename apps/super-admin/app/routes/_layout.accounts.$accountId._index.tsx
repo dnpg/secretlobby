@@ -11,7 +11,13 @@ export async function loader({ params, request }: Route.LoaderArgs) {
 
   const account = await prisma.account.findUnique({
     where: { id: accountId },
-    include: {
+    select: {
+      id: true,
+      name: true,
+      slug: true,
+      subscriptionTier: true,
+      createdAt: true,
+      stripeCustomerId: true,
       _count: {
         select: {
           users: true,
@@ -21,6 +27,12 @@ export async function loader({ params, request }: Route.LoaderArgs) {
       },
       domains: {
         orderBy: { createdAt: "desc" },
+        select: {
+          id: true,
+          domain: true,
+          status: true,
+          verifiedAt: true,
+        },
       },
     },
   });
