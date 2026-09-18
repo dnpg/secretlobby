@@ -28,17 +28,30 @@ export function meta() {
 
 export async function loader({ request }: Route.LoaderArgs) {
   // Server-only imports
-  const { getSession, isAdmin, getCsrfToken } = await import("@secretlobby/auth");
-  const { getDefaultLobbyWithTracks } = await import("~/models/queries/lobby.server");
+  const { getSession, getCsrfToken } = await import("@secretlobby/auth");
+  const { resolveLobbyPermissions } = await import("@secretlobby/auth/lobby-permissions");
+  const { getDefaultLobbyWithTracks, getDefaultLobbyByAccountId } = await import(
+    "~/models/queries/lobby.server"
+  );
 
   const { session } = await getSession(request);
-  if (!isAdmin(session)) {
-    return { playlist: [], autoplayTrackId: null, csrfToken: "" };
-  }
 
   const accountId = session.currentAccountId;
   if (!accountId) {
     throw redirect("/login");
+  }
+
+  // isAdmin(session) reads the session's cached currentAccountRole, so a stale
+  // cookie decides access. Resolve against the database instead, the same way
+  // every /lobby/* route now does.
+  const defaultLobby = await getDefaultLobbyByAccountId(accountId);
+  if (!defaultLobby) {
+    return { playlist: [], autoplayTrackId: null, csrfToken: "" };
+  }
+
+  const { permissions } = await resolveLobbyPermissions(session, defaultLobby.id);
+  if (!permissions.canViewLobby) {
+    return { playlist: [], autoplayTrackId: null, csrfToken: "" };
   }
 
   const [lobby, csrfToken] = await Promise.all([
@@ -66,7 +79,8 @@ export async function loader({ request }: Route.LoaderArgs) {
 
 export async function action({ request }: Route.ActionArgs) {
   // Server-only imports
-  const { getSession, isAdmin } = await import("@secretlobby/auth");
+  const { getSession } = await import("@secretlobby/auth");
+  const { resolveLobbyPermissions } = await import("@secretlobby/auth/lobby-permissions");
   const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { getDefaultLobbyByAccountId } = await import("~/models/queries/lobby.server");
   const { getMediaByIds, getMediaByIdAndAccountId } = await import("~/models/queries/media.server");
@@ -77,9 +91,6 @@ export async function action({ request }: Route.ActionArgs) {
   await csrfProtect(request);
 
   const { session } = await getSession(request);
-  if (!isAdmin(session)) {
-    return { error: "Unauthorized" };
-  }
 
   const accountId = session.currentAccountId;
   if (!accountId) {
@@ -90,6 +101,14 @@ export async function action({ request }: Route.ActionArgs) {
 
   if (!lobby) {
     return { error: "No lobby found" };
+  }
+
+  // Editing the playlist is content work — same permission the per-lobby
+  // playlist routes require, resolved from the database rather than the
+  // session's cached role.
+  const { permissions } = await resolveLobbyPermissions(session, lobby.id);
+  if (!permissions.canManageContent) {
+    return { error: "You do not have permission to edit this playlist" };
   }
 
   const formData = await request.formData();
