@@ -1,10 +1,12 @@
 -- Sharing (team invites, co-owners, lobby transfer), the REQUEST_ACCESS policy,
 -- account suspension, and AES-128 HLS key storage.
-
--- === Enums ===
-ALTER TYPE "LobbyAccessPolicy" ADD VALUE IF NOT EXISTS 'REQUEST_ACCESS';
-ALTER TYPE "LobbyUserStatus" ADD VALUE IF NOT EXISTS 'REQUESTED';
-ALTER TYPE "LobbyUserStatus" ADD VALUE IF NOT EXISTS 'DENIED';
+--
+-- The new enum VALUES live in the preceding migration
+-- (20260918085900_sharing_access_enum_values) on purpose: PostgreSQL will not
+-- let a value added by ALTER TYPE ... ADD VALUE be used in the same
+-- transaction, and mixing those statements with the rest of this file made the
+-- migration abort partway, leaving the tables created but their foreign keys
+-- missing. Keeping them in their own migration is the documented workaround.
 
 CREATE TYPE "AccountStatus" AS ENUM ('ACTIVE', 'SUSPENDED');
 CREATE TYPE "LobbyTeamInviteStatus" AS ENUM ('PENDING', 'ACCEPTED', 'REVOKED', 'EXPIRED');
