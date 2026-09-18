@@ -24,6 +24,10 @@ export default [
   route("auth/google", "routes/auth.google.tsx"),
   route("auth/google/callback", "routes/auth.google.callback.tsx"),
 
+  // Public accept links (no layout — may be opened logged-out)
+  route("team/accept/:token", "routes/team.accept.$token.tsx"),
+  route("transfer/accept/:token", "routes/transfer.accept.$token.tsx"),
+
   // Dashboard (protected with layout)
   layout("routes/_layout.tsx", [
     index("routes/_layout._index.tsx"),
@@ -42,6 +46,7 @@ export default [
       route("users", "routes/_layout.lobby.users.tsx"),
       route("domains", "routes/_layout.lobby.domains.tsx"),
       route("team", "routes/_layout.lobby.team.tsx"),
+      route("transfer", "routes/_layout.lobby.transfer.tsx"),
     ]),
 
     // Global routes (account-level, not per-lobby)
