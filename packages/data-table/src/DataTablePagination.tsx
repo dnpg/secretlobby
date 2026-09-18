@@ -75,9 +75,10 @@ export function DataTablePagination({
             type="button"
             onClick={() => onPageChange(currentPage - 1)}
             disabled={currentPage <= 1}
+            aria-label="Previous page"
             className="px-2.5 py-1.5 rounded-lg bg-theme-tertiary hover:bg-theme-secondary disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
           >
-            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+            <svg aria-hidden="true" className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
               <path d="M15 18l-6-6 6-6" />
             </svg>
           </button>
@@ -92,6 +93,8 @@ export function DataTablePagination({
                 key={page}
                 type="button"
                 onClick={() => onPageChange(page)}
+                aria-label={`Page ${page}`}
+                aria-current={page === currentPage ? "page" : undefined}
                 className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
                   page === currentPage
                     ? "bg-(--color-brand-red-muted) text-(--color-brand-red) font-medium"
@@ -107,9 +110,10 @@ export function DataTablePagination({
             type="button"
             onClick={() => onPageChange(currentPage + 1)}
             disabled={currentPage >= pageCount}
+            aria-label="Next page"
             className="px-2.5 py-1.5 rounded-lg bg-theme-tertiary hover:bg-theme-secondary disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
           >
-            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+            <svg aria-hidden="true" className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
               <path d="M9 18l6-6-6-6" />
             </svg>
           </button>

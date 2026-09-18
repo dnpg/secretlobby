@@ -1,0 +1,53 @@
+/* Styles for the shared DataTable.
+ *
+ * DataTable renders `<table className="table-theme">`. `table-theme` is a
+ * plain nested CSS class, not a Tailwind utility, so the `@source` directive
+ * that makes Tailwind scan this package does NOT generate it — the rule has to
+ * exist in the stylesheet. It previously lived only in super-admin's app.css,
+ * so every DataTable in the console rendered as an unstyled HTML table.
+ *
+ * Every app that renders a DataTable must @import this file. It relies on the
+ * app's theme tokens (--color-bg-tertiary, --color-border, --color-text-*),
+ * which each app defines for its own light/dark themes.
+ */
+
+/* Table styles - professional clean look */
+.table-theme {
+  width: 100%;
+  border-collapse: collapse;
+
+  thead {
+    background-color: var(--color-bg-tertiary);
+
+    th {
+      padding: 0.75rem 1.5rem;
+      text-align: left;
+      font-size: 0.75rem;
+      font-weight: 500;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--color-text-secondary);
+      border-bottom: 1px solid var(--color-border);
+    }
+  }
+
+  tbody {
+    tr {
+      border-bottom: 1px solid var(--color-border);
+      transition: background-color 0.15s ease;
+
+      &:last-child {
+        border-bottom: none;
+      }
+
+      &:hover {
+        background-color: var(--color-bg-tertiary);
+      }
+    }
+
+    td {
+      padding: 1rem 1.5rem;
+      white-space: nowrap;
+    }
+  }
+}

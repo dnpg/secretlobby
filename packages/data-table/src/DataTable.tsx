@@ -33,6 +33,8 @@ interface DataTableProps<TData, TValue> {
   searchPlaceholder?: string;
   enableSearch?: boolean;
   emptyMessage?: string;
+  /** Accessible name for the table, e.g. "Team members". */
+  ariaLabel?: string;
   onRowClick?: (row: TData) => void;
 }
 
@@ -51,6 +53,7 @@ export function DataTable<TData, TValue>({
   searchPlaceholder = "Search…",
   enableSearch = true,
   emptyMessage = "No results found.",
+  ariaLabel,
   onRowClick,
 }: DataTableProps<TData, TValue>) {
   const navigation = useNavigation();
@@ -305,6 +308,7 @@ export function DataTable<TData, TValue>({
       header: ({ table }) => (
         <input
           type="checkbox"
+          aria-label="Select all rows on this page"
           checked={table.getIsAllPageRowsSelected()}
           onChange={table.getToggleAllPageRowsSelectedHandler()}
           className="cursor-pointer accent-(--color-brand-red)"
@@ -313,6 +317,7 @@ export function DataTable<TData, TValue>({
       cell: ({ row }) => (
         <input
           type="checkbox"
+          aria-label={`Select row ${row.index + 1}`}
           checked={row.getIsSelected()}
           onChange={row.getToggleSelectedHandler()}
           className="cursor-pointer accent-(--color-brand-red)"
@@ -433,13 +438,26 @@ export function DataTable<TData, TValue>({
       />
 
       <div className="card overflow-hidden">
-        <table className="table-theme">
+        {/* Tables are the one thing allowed to exceed the viewport, so give
+            them their own scroll container rather than clipping the columns. */}
+        <div className="overflow-x-auto">
+        <table className="table-theme" aria-label={ariaLabel}>
           <thead>
             {table.getHeaderGroups().map((headerGroup) => (
               <tr key={headerGroup.id}>
                 {headerGroup.headers.map((header) => (
                   <th
                     key={header.id}
+                    scope="col"
+                    aria-sort={
+                      header.column.getCanSort()
+                        ? header.column.getIsSorted() === "asc"
+                          ? "ascending"
+                          : header.column.getIsSorted() === "desc"
+                            ? "descending"
+                            : "none"
+                        : undefined
+                    }
                     style={header.getSize() !== 150 ? { width: header.getSize() } : undefined}
                   >
                     {header.isPlaceholder
@@ -487,6 +505,7 @@ export function DataTable<TData, TValue>({
             )}
           </tbody>
         </table>
+        </div>
       </div>
 
       <DataTablePagination

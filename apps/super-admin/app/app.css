@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "../../../packages/data-table/src/data-table.css";
 @source "../../../packages/ui/src/**/*.{ts,tsx}";
 /* Also scan @secretlobby/data-table — DataTable and its toolbar/pagination
    carry their own utility classes and Tailwind's scanner does not follow
@@ -169,46 +170,9 @@ textarea::placeholder {
   }
 }
 
-/* Table styles - professional clean look */
-.table-theme {
-  width: 100%;
-  border-collapse: collapse;
+/* .table-theme now lives in @secretlobby/data-table (imported at the top of
+   this file) so the console gets it too. */
 
-  thead {
-    background-color: var(--color-bg-tertiary);
-
-    th {
-      padding: 0.75rem 1.5rem;
-      text-align: left;
-      font-size: 0.75rem;
-      font-weight: 500;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      color: var(--color-text-secondary);
-      border-bottom: 1px solid var(--color-border);
-    }
-  }
-
-  tbody {
-    tr {
-      border-bottom: 1px solid var(--color-border);
-      transition: background-color 0.15s ease;
-
-      &:last-child {
-        border-bottom: none;
-      }
-
-      &:hover {
-        background-color: var(--color-bg-tertiary);
-      }
-    }
-
-    td {
-      padding: 1rem 1.5rem;
-      white-space: nowrap;
-    }
-  }
-}
 
 /* Hover background - use as hover:bg-theme-hover */
 @utility bg-theme-hover {
