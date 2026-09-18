@@ -1,4 +1,5 @@
 import { Form, redirect, useActionData, useLoaderData, useNavigation } from "react-router";
+import { safeRedirect } from "~/lib/safe-redirect";
 import type { Route } from "./+types/login";
 import { cn, useImageTransform } from "@secretlobby/ui";
 import { defaultLoginPageSettings, type LoginPageSettings } from "~/lib/content.server";
@@ -199,9 +200,12 @@ export async function loader({ request }: Route.LoaderArgs) {
   const { session } = await getSession(request);
   const url = new URL(request.url);
   const errorCode = url.searchParams.get("error");
+  // Where to land after signing in — set by the team-invite and
+  // lobby-transfer accept pages. Validated: it is attacker-supplied.
+  const redirectTo = safeRedirect(url.searchParams.get("redirectTo"));
 
   if (session.userId) {
-    throw redirect("/");
+    throw redirect(redirectTo);
   }
 
   // Check system settings for prelaunch mode
@@ -236,6 +240,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     csrfToken,
     prelaunchMode,
     marketingUrl,
+    redirectTo,
   };
 }
 
@@ -308,12 +313,12 @@ export async function action({ request }: Route.ActionArgs) {
       currentAccountRole: primaryAccount.role,
     },
     request,
-    "/"
+    safeRedirect(formData.get("redirectTo"))
   );
 }
 
 export default function Login() {
-  const { googleEnabled, errorMessage, loginSettings, logoImageUrl, csrfToken, prelaunchMode, marketingUrl } = useLoaderData<typeof loader>();
+  const { googleEnabled, errorMessage, loginSettings, logoImageUrl, csrfToken, prelaunchMode, marketingUrl, redirectTo } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
@@ -412,6 +417,7 @@ export default function Login() {
 
             <Form method="post" className="space-y-4">
               <input type="hidden" name="_csrf" value={csrfToken} />
+              <input type="hidden" name="redirectTo" value={redirectTo} />
               <div>
                 <label htmlFor="email" className="block text-sm font-medium mb-1 text-gray-300">
                   Email

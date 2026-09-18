@@ -1,4 +1,5 @@
 import { Form, redirect, useActionData, useLoaderData, useNavigation } from "react-router";
+import { safeRedirect } from "~/lib/safe-redirect";
 import type { Route } from "./+types/signup";
 import { cn } from "@secretlobby/ui";
 import { useState, useEffect, useRef } from "react";
@@ -190,11 +191,15 @@ export async function loader({ request }: Route.LoaderArgs) {
 
   const { session } = await getSession(request);
 
+  const url = new URL(request.url);
+  // Where to land after signing up — set by the team-invite accept page.
+  // Validated: it is attacker-supplied.
+  const redirectTo = safeRedirect(url.searchParams.get("redirectTo"));
+
   if (session.userId) {
-    throw redirect("/");
+    throw redirect(redirectTo);
   }
 
-  const url = new URL(request.url);
   const code = url.searchParams.get("code");
   const errorCode = url.searchParams.get("error");
 
@@ -215,6 +220,7 @@ export async function loader({ request }: Route.LoaderArgs) {
       return {
         googleEnabled: isGoogleConfigured(),
         csrfToken,
+        redirectTo,
         inviteCode: null,
         inviteEmail: null,
         inviteName: null,
@@ -232,6 +238,7 @@ export async function loader({ request }: Route.LoaderArgs) {
       return {
         googleEnabled: isGoogleConfigured(),
         csrfToken,
+        redirectTo,
         inviteCode: null,
         inviteEmail: null,
         inviteName: null,
@@ -247,6 +254,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     return {
       googleEnabled: isGoogleConfigured(),
       csrfToken,
+      redirectTo,
       inviteCode: code,
       inviteEmail: invitation.email,
       inviteName: invitation.interestedPerson?.name || null,
@@ -268,6 +276,7 @@ export async function loader({ request }: Route.LoaderArgs) {
       return {
         googleEnabled: isGoogleConfigured(),
         csrfToken,
+        redirectTo,
         inviteCode: code,
         inviteEmail: invitation.email,
         inviteName: invitation.interestedPerson?.name || null,
@@ -282,6 +291,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   return {
     googleEnabled: isGoogleConfigured(),
     csrfToken,
+    redirectTo,
     inviteCode: null,
     inviteEmail: null,
     inviteName: null,
@@ -508,7 +518,7 @@ export async function action({ request }: Route.ActionArgs) {
         currentAccountRole: "OWNER",
       },
       request,
-      "/"
+      safeRedirect(formData.get("redirectTo"))
     );
   } catch (error) {
     logger.error({ error: formatError(error) }, "Signup error");
@@ -517,7 +527,7 @@ export async function action({ request }: Route.ActionArgs) {
 }
 
 export default function Signup() {
-  const { googleEnabled, csrfToken, inviteCode, inviteEmail, inviteName, prelaunchMode, needsCodeValidation, codeError, marketingUrl, urlError } = useLoaderData<typeof loader>();
+  const { googleEnabled, csrfToken, inviteCode, inviteEmail, inviteName, prelaunchMode, needsCodeValidation, codeError, marketingUrl, urlError, redirectTo } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
@@ -587,6 +597,7 @@ export default function Signup() {
 
               <Form method="post" className="space-y-4">
                 <input type="hidden" name="_csrf" value={csrfToken} />
+                <input type="hidden" name="redirectTo" value={redirectTo} />
                 <input type="hidden" name="intent" value="validate-code" />
 
                 <div>
@@ -713,6 +724,7 @@ export default function Signup() {
 
             <Form method="post" className="space-y-4">
               <input type="hidden" name="_csrf" value={csrfToken} />
+              <input type="hidden" name="redirectTo" value={redirectTo} />
               {effectiveInviteCode && <input type="hidden" name="inviteCode" value={effectiveInviteCode} />}
 
               <div>
