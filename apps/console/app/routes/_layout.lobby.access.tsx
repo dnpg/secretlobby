@@ -1,13 +1,19 @@
 // Lobby access-control admin route.
 //
-// Two concerns on one page, each with its own form so they save
-// independently:
-//   1. Password gate (toggle + value)
-//   2. Identity + policy + domain allowlist (the schema flags)
+// One question, one answer, one save: "who can listen".
+//
+// This page used to be two independent forms — a password gate and a
+// separate policy/identity form — and the policy form deliberately did not
+// touch `passwordRequired`. Choosing "Public" therefore saved the policy and
+// left the password gate switched on, so visitors still hit a password wall
+// and the setting looked broken. The shared password is now one of the access
+// modes in the list rather than an invisible flag beside it.
+//
+// The `PASSWORD` radio value is UI-only: it maps to
+// (accessPolicy = PUBLIC, passwordRequired = true). Every other mode clears
+// the gate, which is what makes "Public" actually public.
 //
 // Invitee management lives in the dedicated Invitations route.
-// Validation lives in @secretlobby/console mutations layer; UI just
-// surfaces the error toast.
 
 import { useEffect, useState } from "react";
 import {
@@ -166,10 +172,16 @@ export async function action({ request, params }: Route.ActionArgs) {
 
   try {
     switch (intent) {
+      // One save owns the whole access decision. The password used to be a
+      // separate form that this branch deliberately left alone, so choosing
+      // "Public" saved the policy while the password gate stayed on and
+      // visitors still hit a password wall.
       case "update-settings": {
         const accessPolicy = (formData.get("accessPolicy") as string) || "PUBLIC";
         const identityEmail = formData.get("identityEmail") === "on";
         const identityGoogle = formData.get("identityGoogle") === "on";
+        const passwordRequired = formData.get("passwordRequired") === "on";
+        const password = (formData.get("password") as string) || "";
         // Domain list comes from a single textarea (one per line).
         const allowedDomains = ((formData.get("allowedDomains") as string) || "")
           .split(/\r?\n/)
@@ -186,38 +198,26 @@ export async function action({ request, params }: Route.ActionArgs) {
           return { error: "Invalid access policy" };
         }
 
+        if (passwordRequired && !password.trim()) {
+          return { error: "Set a password, or turn the password gate off." };
+        }
+
         const result = await updateLobbyAccessSettings(lobbyId, {
           accessPolicy,
           identityEmail,
           identityGoogle,
-          // passwordRequired stays as-is here; password section owns it.
-          passwordRequired: lobby.passwordRequired,
+          passwordRequired,
           allowedDomains,
         });
         if (!result.ok) {
           return { error: REASON_TOASTS[result.error] || "Update failed" };
         }
+
+        // Clear the stored password when the gate is off. Leaving it behind is
+        // what let the old lazy backfill in apps/lobby turn the gate back on.
+        await updateLobbyPassword(lobbyId, passwordRequired ? password : "");
+
         return { success: "Access settings saved" };
-      }
-
-      case "update-password": {
-        const password = (formData.get("password") as string) || "";
-        const passwordRequired = formData.get("passwordRequired") === "on";
-
-        // Re-validate identity-method requirement: if the admin is
-        // about to enable a non-public policy without identityEmail or
-        // Google, and ALSO without passwordRequired… wait, password is
-        // not an identity method, it's a gate. The identity-required
-        // check stays in updateLobbyAccessSettings; here we just save
-        // the password value + flag.
-        await updateLobbyPassword(lobbyId, password);
-        await import("@secretlobby/db").then(({ prisma }) =>
-          prisma.lobby.update({
-            where: { id: lobbyId },
-            data: { passwordRequired },
-          }),
-        );
-        return { success: "Password settings saved" };
       }
 
       default:
@@ -243,13 +243,16 @@ export default function LobbyAccessPage() {
   const [identityEmail, setIdentityEmail] = useState(data.lobby.identityEmail);
   const [identityGoogle, setIdentityGoogle] = useState(data.lobby.identityGoogle);
   const [passwordRequired, setPasswordRequired] = useState(data.lobby.passwordRequired);
+  const [passwordValue] = useState(data.lobby.passwordValue);
   const [allowedDomainsText, setAllowedDomainsText] = useState(
     data.lobby.allowedDomains.join("\n"),
   );
 
   // Inline validation hint — surfaced as a banner on the settings card.
   const settingsValidationError =
-    accessPolicy !== "PUBLIC" && accessPolicy !== "EMAIL_REQUIRED" && !identityEmail && !identityGoogle
+    passwordRequired && passwordValue.trim().length === 0
+      ? "Set a shared password, or choose a different access mode."
+      : accessPolicy !== "PUBLIC" && accessPolicy !== "EMAIL_REQUIRED" && !identityEmail && !identityGoogle
       ? "Non-public lobbies need at least Email or Google sign-in enabled."
       : accessPolicy === "DOMAIN_ALLOWLIST" &&
           allowedDomainsText.trim().length === 0
@@ -265,73 +268,11 @@ export default function LobbyAccessPage() {
 
   return (
     <div className="space-y-8">
-      {/* ============================== */}
-      {/* Section 1: Password gate       */}
-      {/* ============================== */}
       <section className="bg-theme-secondary rounded-xl p-6 border border-theme">
-        <h2 className="text-lg font-semibold mb-2">Password gate</h2>
+        <h2 className="text-lg font-semibold mb-2">Who can listen</h2>
         <p className="text-sm text-theme-secondary mb-6">
-          Optional shared password that layers on top of whatever access
-          policy is selected. Useful when you want a quick share-with-
-          a-link gate without identity verification, or as an extra
-          factor on top of email sign-in.
-        </p>
-
-        <Form method="post" className="space-y-6">
-          <input type="hidden" name="_csrf" value={data.csrfToken} />
-          <input type="hidden" name="intent" value="update-password" />
-
-          <label className="flex items-start gap-3 cursor-pointer">
-            <input
-              type="checkbox"
-              name="passwordRequired"
-              checked={passwordRequired}
-              onChange={(e) => setPasswordRequired(e.target.checked)}
-              className="mt-1 accent-[var(--color-accent)] cursor-pointer"
-            />
-            <div>
-              <div className="text-sm font-medium">Require a shared password</div>
-              <div className="text-xs text-theme-muted">
-                Visitors must enter this password before they can sign in.
-              </div>
-            </div>
-          </label>
-
-          <div>
-            <label className="block text-sm font-medium mb-2">Password</label>
-            <input
-              type="text"
-              name="password"
-              defaultValue={data.lobby.passwordValue}
-              placeholder="e.g. backstage-2026"
-              className="w-full px-4 py-2 bg-theme-tertiary rounded-lg border border-theme focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] font-mono"
-            />
-            <p className="text-xs text-theme-muted mt-1">
-              Stored encrypted at rest. You can see it here because admins need to share it with fans.
-            </p>
-          </div>
-
-          <button
-            type="submit"
-            disabled={isSubmitting}
-            className={cn(
-              "px-6 py-2 btn-primary rounded-lg transition disabled:opacity-50",
-              isSubmitting ? "cursor-not-allowed" : "cursor-pointer",
-            )}
-          >
-            {isSubmitting ? "Saving..." : "Save password"}
-          </button>
-        </Form>
-      </section>
-
-      {/* ============================== */}
-      {/* Section 2: Identity + Policy   */}
-      {/* ============================== */}
-      <section className="bg-theme-secondary rounded-xl p-6 border border-theme">
-        <h2 className="text-lg font-semibold mb-2">Who can sign in</h2>
-        <p className="text-sm text-theme-secondary mb-6">
-          Mix and match identity methods (how visitors prove who they are)
-          with an access policy (who's allowed in).
+          One choice decides who gets in. Everything on this page saves
+          together.
         </p>
 
         <Form method="post" className="space-y-6">
@@ -340,6 +281,13 @@ export default function LobbyAccessPage() {
           {accessPolicy === "EMAIL_REQUIRED" && (
             <input type="hidden" name="identityEmail" value="on" />
           )}
+          {/* The gate is driven by the radio choice above, not a stray
+              checkbox, so "Public" can never leave a password wall behind. */}
+          <input
+            type="hidden"
+            name="passwordRequired"
+            value={passwordRequired ? "on" : "off"}
+          />
 
           <div className="md:grid md:grid-cols-2 gap-6">
             <div className="space-y-6">
@@ -390,27 +338,32 @@ export default function LobbyAccessPage() {
                       {
                         value: "PUBLIC",
                         label: "Public",
-                        desc: "Anyone can enter. Identity methods are optional; the lobby password (if set) gates access.",
+                        desc: "Anyone with the link can listen. No password, no sign-in.",
+                      },
+                      {
+                        value: "PASSWORD",
+                        label: "Password",
+                        desc: "Anyone with the link and the password you share.",
                       },
                       {
                         value: "EMAIL_REQUIRED",
                         label: "Email required",
-                        desc: "Visitors must enter their email to access. Any valid email is accepted.",
+                        desc: "Visitors enter their email to get in. Any address works — you see who listened.",
                       },
                       {
                         value: "INVITE_ONLY",
                         label: "Invite only",
-                        desc: "Only emails on the invite list can sign in. Manage invitations in the Invitations tab.",
+                        desc: "Only addresses you invite. Manage the list in the Invitations tab.",
                       },
                       {
                         value: "REQUEST_ACCESS",
                         label: "Request access",
-                        desc: "Anyone can ask to be let in; you approve or deny each request in the Invitations tab.",
+                        desc: "Anyone can ask to be let in; you approve or deny each request.",
                       },
                       {
                         value: "DOMAIN_ALLOWLIST",
-                        label: "Domain allowlist",
-                        desc: "Anyone with an email on a listed domain can sign in.",
+                        label: "Work domain",
+                        desc: "Only people whose email is on a domain you list, e.g. everyone at a label.",
                       },
                     ] as const
                   ).map((opt) => (
@@ -421,10 +374,24 @@ export default function LobbyAccessPage() {
                       <input
                         type="radio"
                         name="accessPolicy"
-                        value={opt.value}
-                        checked={accessPolicy === opt.value}
+                        value={opt.value === "PASSWORD" ? "PUBLIC" : opt.value}
+                        checked={
+                          opt.value === "PASSWORD"
+                            ? accessPolicy === "PUBLIC" && passwordRequired
+                            : accessPolicy === opt.value &&
+                              !(opt.value === "PUBLIC" && passwordRequired)
+                        }
                         onChange={() => {
+                          if (opt.value === "PASSWORD") {
+                            setAccessPolicy("PUBLIC");
+                            setPasswordRequired(true);
+                            return;
+                          }
                           setAccessPolicy(opt.value);
+                          // Only the PASSWORD mode turns the gate on. Picking
+                          // any other mode clears it, so "Public" really is
+                          // public.
+                          setPasswordRequired(false);
                           if (opt.value === "EMAIL_REQUIRED") {
                             setIdentityEmail(true);
                           }
@@ -444,6 +411,26 @@ export default function LobbyAccessPage() {
                   </p>
                 )}
               </fieldset>
+
+              {/* Shared password — only for the password mode */}
+              {passwordRequired && (
+                <div>
+                  <label className="block text-sm font-medium mb-2">
+                    Shared password
+                  </label>
+                  <input
+                    type="text"
+                    name="password"
+                    defaultValue={data.lobby.passwordValue}
+                    placeholder="e.g. backstage-2026"
+                    className="w-full px-4 py-2 bg-theme-tertiary rounded-lg border border-theme focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] font-mono"
+                  />
+                  <p className="text-xs text-theme-muted mt-1">
+                    Stored encrypted. Shown here because you need to be able to
+                    share it.
+                  </p>
+                </div>
+              )}
 
               {/* Domain allowlist editor -- only when DOMAIN_ALLOWLIST */}
               {accessPolicy === "DOMAIN_ALLOWLIST" && (

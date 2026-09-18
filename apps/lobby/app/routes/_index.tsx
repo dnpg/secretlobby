@@ -690,20 +690,17 @@ export async function loader({ request }: Route.LoaderArgs) {
   const { account } = tenant;
   let { lobby } = tenant;
 
-  // Backfill access controls for imported data. The Prisma migration
-  // `20260522120000_add_lobby_access_controls` ran `UPDATE "Lobby" SET
-  // "passwordRequired" = true WHERE "password" IS NOT NULL AND
-  // "password" <> ''` once. After a database import the column defaults
-  // may disagree with the actual password state — a lobby with a password
-  // would appear open. Fix it lazily on read and persist so it only fires
-  // once.
-  if (lobby.password && !lobby.passwordRequired) {
-    lobby = { ...lobby, passwordRequired: true };
-    void prisma.$executeRawUnsafe(
-      `UPDATE "Lobby" SET "passwordRequired" = true WHERE "id" = $1 AND "password" IS NOT NULL AND "password" <> ''`,
-      lobby.id
-    ).catch(() => {});
-  }
+  // NOTE: there used to be a lazy backfill here that set `passwordRequired`
+  // to true whenever a `password` value was present, and persisted it. It was
+  // meant to repair imported data where the flag and the stored password
+  // disagreed. It had to go: turning the password gate OFF in the console
+  // leaves the old password in the column, so the next visitor to the lobby
+  // silently switched the gate back on and wrote that to the database. The
+  // admin's setting could not be made to stick.
+  //
+  // `passwordRequired` is now the single source of truth. The one-time repair
+  // for imported rows is already done by the migration
+  // `20260522120000_add_lobby_access_controls`.
 
   // Check if lobby requires password and user is authenticated for THIS specific lobby
   const isAuthenticated = isAuthenticatedForLobby(session, lobby.id);
