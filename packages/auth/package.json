@@ -20,6 +20,10 @@
       "types": "./src/lobby-password.server.ts",
       "import": "./src/lobby-password.server.ts"
     },
+    "./media-key": {
+      "types": "./src/media-key.server.ts",
+      "import": "./src/media-key.server.ts"
+    },
     "./lobby-access": {
       "types": "./src/lobby-access.server.ts",
       "import": "./src/lobby-access.server.ts"
