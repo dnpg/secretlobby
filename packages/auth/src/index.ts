@@ -73,11 +73,14 @@ export {
   issueLobbyMagicLink,
   consumeLobbyMagicLink,
   touchLobbyUser,
+  requestLobbyAccess,
   type LobbyAccessCheck,
   type LobbyAccessShape,
   type IssueMagicLinkOptions,
   type IssuedMagicLink,
   type ConsumeMagicLinkResult,
+  type RequestLobbyAccessOptions,
+  type RequestLobbyAccessResult,
 } from "./lobby-access.server.js";
 
 // Per-lobby authorization: the precedence between AccountUser.role and the

@@ -27,22 +27,27 @@ export function meta({ data }: Route.MetaArgs) {
 const CLIENT_SIDE_LIMIT = 200;
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const { getSession, requireUserAuth, getCsrfToken } = await import("@secretlobby/auth");
+  const { requireLobbyPermission } = await import("@secretlobby/auth/lobby-permissions");
+  const { getCsrfToken } = await import("@secretlobby/auth");
   const { prisma } = await import("@secretlobby/db");
+  const { getPendingAccessRequests } = await import(
+    "~/models/queries/lobby-access.server"
+  );
 
-  const { session } = await getSession(request);
-  requireUserAuth(session);
-
-  const accountId = session.currentAccountId;
-  if (!accountId) throw redirect("/login");
-
+  // requireLobbyPermission also 404s (via redirect) a lobbyId that
+  // belongs to another account — React Router does not run this layout
+  // loader for the sibling action below, so it's guarded separately there.
+  const { lobby: permLobby } = await requireLobbyPermission(
+    request,
+    params.lobbyId,
+    "canManageTeam",
+  );
   const { lobbyId } = params;
-  if (!lobbyId) throw redirect("/lobbies");
 
   const csrfToken = await getCsrfToken(request);
 
   const lobby = await prisma.lobby.findUnique({
-    where: { id: lobbyId },
+    where: { id: permLobby.id },
     select: {
       id: true,
       name: true,
@@ -51,7 +56,9 @@ export async function loader({ request, params }: Route.LoaderArgs) {
       accountId: true,
     },
   });
-  if (!lobby || lobby.accountId !== accountId) throw redirect("/lobbies");
+  if (!lobby) throw redirect("/lobbies");
+
+  const accessRequests = await getPendingAccessRequests(lobby.id);
 
   const totalUnfiltered = await prisma.lobbyUser.count({ where: { lobbyId } });
   const isServerSide = totalUnfiltered > CLIENT_SIDE_LIMIT;
@@ -70,7 +77,10 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     where.email = { contains: search.toLowerCase(), mode: "insensitive" };
   }
   if (statusFilter) {
-    const statuses = parseEnumList(statusFilter, ["PENDING", "ACTIVE"] as const);
+    const statuses = parseEnumList(
+      statusFilter,
+      ["PENDING", "ACTIVE", "REQUESTED", "DENIED"] as const,
+    );
     if (statuses.length > 0) where.status = { in: statuses };
   }
 
@@ -112,6 +122,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   return {
     lobby,
     lobbyUsers,
+    accessRequests,
     totalFiltered,
     totalUnfiltered,
     page,
@@ -123,7 +134,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
 }
 
 export async function action({ request, params }: Route.ActionArgs) {
-  const { getSession, requireUserAuth } = await import("@secretlobby/auth");
+  const { requireLobbyPermission } = await import("@secretlobby/auth/lobby-permissions");
   const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { issueLobbyMagicLink } = await import("@secretlobby/auth/lobby-access");
   const { sendLobbyInvitationEmail } = await import("@secretlobby/email");
@@ -132,6 +143,8 @@ export async function action({ request, params }: Route.ActionArgs) {
     addLobbyInvitee,
     removeLobbyInvitee,
     parseEmailList,
+    approveAccessRequest,
+    denyAccessRequest,
   } = await import("~/models/mutations/lobby-access.server");
   const { createLogger, formatError } = await import("@secretlobby/logger/server");
 
@@ -139,21 +152,24 @@ export async function action({ request, params }: Route.ActionArgs) {
 
   await csrfProtect(request);
 
-  const { session } = await getSession(request);
-  requireUserAuth(session);
-
-  const accountId = session.currentAccountId;
+  // React Router does not run the sibling loader (or the parent layout's
+  // loader) for this action — guard independently. Also re-resolves the
+  // lobby row scoped to the caller's access, same as the loader.
+  const { session, lobby: permLobby } = await requireLobbyPermission(
+    request,
+    params.lobbyId,
+    "canManageTeam",
+  );
   const userId = session.userId;
-  if (!accountId || !userId) return { error: "Not authenticated" };
+  if (!userId) return { error: "Not authenticated" };
 
-  const { lobbyId } = params;
-  if (!lobbyId) return { error: "Lobby ID required" };
+  const lobbyId = permLobby.id;
 
   const lobby = await prisma.lobby.findUnique({
     where: { id: lobbyId },
     select: { id: true, name: true, title: true, accountId: true, slug: true },
   });
-  if (!lobby || lobby.accountId !== accountId) return { error: "Lobby not found" };
+  if (!lobby) return { error: "Lobby not found" };
 
   const formData = await request.formData();
   const intent = formData.get("intent");
@@ -249,6 +265,28 @@ export async function action({ request, params }: Route.ActionArgs) {
         const { count } = await removeLobbyInvitee(inviteeId, lobbyId);
         if (count === 0) return { error: "Invitee not found" };
         return { success: "Invitee removed" };
+      }
+
+      case "approve-request": {
+        const requestId = formData.get("requestId") as string;
+        const result = await approveAccessRequest(requestId, lobbyId, userId);
+        if (!result.ok) {
+          if (result.error === "mail_failed") {
+            return {
+              error:
+                "Request approved, but we couldn't send the sign-in email. Use Resend on their row to retry.",
+            };
+          }
+          return { error: "Request not found" };
+        }
+        return { success: "Request approved — sign-in link emailed." };
+      }
+
+      case "deny-request": {
+        const requestId = formData.get("requestId") as string;
+        const result = await denyAccessRequest(requestId, lobbyId, userId);
+        if (!result.ok) return { error: "Request not found" };
+        return { success: "Request denied" };
       }
 
       default:
@@ -354,11 +392,15 @@ interface InviteeRow {
 const STATUS_COLORS: Record<string, string> = {
   ACTIVE: "bg-green-500/20 text-green-400",
   PENDING: "bg-yellow-500/20 text-yellow-400",
+  REQUESTED: "bg-blue-500/20 text-blue-400",
+  DENIED: "bg-red-500/20 text-red-400",
 };
 
 const STATUS_LABELS: Record<string, string> = {
   ACTIVE: "Active",
   PENDING: "Pending",
+  REQUESTED: "Requested",
+  DENIED: "Denied",
 };
 
 const statusFilterConfig: FilterConfig = {
@@ -370,14 +412,92 @@ const statusFilterConfig: FilterConfig = {
       options: [
         { label: "Active", value: "ACTIVE" },
         { label: "Pending", value: "PENDING" },
+        { label: "Requested", value: "REQUESTED" },
+        { label: "Denied", value: "DENIED" },
       ],
     },
   ],
 };
 
+interface AccessRequestRowData {
+  id: string;
+  email: string;
+  requestName: string | null;
+  requestMessage: string | null;
+  requestedAt: Date | string | null;
+}
+
+function AccessRequestCard({
+  request,
+  csrfToken,
+}: {
+  request: AccessRequestRowData;
+  csrfToken: string;
+}) {
+  const navigation = useNavigation();
+  const isSubmitting = navigation.state === "submitting";
+
+  return (
+    <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 p-4 rounded-lg border border-theme bg-theme-tertiary">
+      <div className="min-w-0">
+        <p className="font-medium text-sm truncate">
+          {request.requestName ? `${request.requestName} — ` : ""}
+          <span className="font-mono">{request.email}</span>
+        </p>
+        {request.requestMessage && (
+          <p className="mt-1 text-sm text-theme-secondary italic">
+            "{request.requestMessage}"
+          </p>
+        )}
+        <p className="mt-1 text-xs text-theme-muted">
+          Requested{" "}
+          {request.requestedAt
+            ? new Date(request.requestedAt).toLocaleString()
+            : "recently"}
+        </p>
+      </div>
+      <div className="flex items-center gap-2 shrink-0">
+        <Form method="post">
+          <input type="hidden" name="_csrf" value={csrfToken} />
+          <input type="hidden" name="intent" value="approve-request" />
+          <input type="hidden" name="requestId" value={request.id} />
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className="px-3 py-1.5 text-xs bg-green-500/20 text-green-400 border border-green-500/40 rounded-lg transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            Approve
+          </button>
+        </Form>
+        <Form method="post">
+          <input type="hidden" name="_csrf" value={csrfToken} />
+          <input type="hidden" name="intent" value="deny-request" />
+          <input type="hidden" name="requestId" value={request.id} />
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className="px-3 py-1.5 text-xs text-red-400 hover:text-red-300 border border-red-500/30 hover:border-red-500/50 rounded-lg transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            Deny
+          </button>
+        </Form>
+      </div>
+    </div>
+  );
+}
+
 export default function LobbyInvitationsPage() {
-  const { lobby, lobbyUsers, totalFiltered, page, limit, isServerSide, search, csrfToken } =
-    useLoaderData<typeof loader>();
+  const {
+    lobby,
+    lobbyUsers,
+    accessRequests,
+    totalFiltered,
+    page,
+    limit,
+    isServerSide,
+    search,
+    csrfToken,
+  } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
@@ -446,6 +566,30 @@ export default function LobbyInvitationsPage() {
 
   return (
     <div className="space-y-8">
+      {accessRequests.length > 0 && (
+        <section className="bg-theme-secondary rounded-xl p-6 border border-theme">
+          <h2 className="text-lg font-semibold mb-2">
+            Access Requests
+            <span className="ml-2 px-2 py-0.5 text-xs rounded-full bg-blue-500/20 text-blue-400 align-middle">
+              {accessRequests.length}
+            </span>
+          </h2>
+          <p className="text-sm text-theme-secondary mb-4">
+            People who asked to join this lobby. Approve to email them a
+            sign-in link, or deny to keep them out.
+          </p>
+          <div className="space-y-3">
+            {accessRequests.map((request) => (
+              <AccessRequestCard
+                key={request.id}
+                request={request}
+                csrfToken={csrfToken}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+
       <section className="bg-theme-secondary rounded-xl p-6 border border-theme">
         <h2 className="text-lg font-semibold mb-2">Send Invitations</h2>
         <p className="text-sm text-theme-secondary mb-6">

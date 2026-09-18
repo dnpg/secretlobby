@@ -110,7 +110,10 @@ export function isDomainAllowed(
 
 export type LobbyAccessCheck =
   | { allowed: true }
-  | { allowed: false; reason: "invalid_email" | "not_invited" | "domain_not_allowed" };
+  | {
+      allowed: false;
+      reason: "invalid_email" | "not_invited" | "domain_not_allowed" | "not_approved";
+    };
 
 // Caller can pass either a full Lobby row or just the access-control
 // fields it cares about — keeps loaders from over-fetching.
@@ -159,6 +162,20 @@ export async function checkLobbyAccess(
       return existing
         ? { allowed: true }
         : { allowed: false, reason: "not_invited" };
+    }
+
+    case "REQUEST_ACCESS": {
+      // An approved requester is moved to PENDING (admin approved, hasn't
+      // signed in yet) and then ACTIVE on first sign-in — both count as
+      // "in." A row that's still REQUESTED (awaiting review) or DENIED
+      // (admin rejected it) must NOT get in.
+      const existing = await prisma.lobbyUser.findUnique({
+        where: { lobbyId_email: { lobbyId: lobby.id, email: normalized } },
+        select: { status: true },
+      });
+      return existing && (existing.status === "ACTIVE" || existing.status === "PENDING")
+        ? { allowed: true }
+        : { allowed: false, reason: "not_approved" };
     }
   }
 }
@@ -279,6 +296,94 @@ export async function consumeLobbyMagicLink(
   });
 
   return { ok: true, lobbyUser: updated };
+}
+
+// =============================================================================
+// Access requests (accessPolicy = REQUEST_ACCESS)
+// =============================================================================
+
+export interface RequestLobbyAccessOptions {
+  lobbyId: string;
+  email: string;
+  /** Visitor-supplied display name — optional, shown to the reviewing admin. */
+  name?: string;
+  /** Visitor-supplied short note — optional, shown to the reviewing admin. */
+  message?: string;
+}
+
+export type RequestLobbyAccessResult =
+  | { ok: true; created: boolean }
+  | { ok: false; reason: "invalid_email" | "already_denied" };
+
+/**
+ * Upsert a LobbyUser for (lobbyId, email) into the REQUESTED state so an
+ * admin can review it. Callers (the public lobby login page) must rate
+ * limit this — see RATE_LIMIT_CONFIGS.LOBBY_ACCESS_REQUEST — and should
+ * show a neutral confirmation regardless of the result, the same way
+ * handleMagicLinkRequest does, so this can't be used to enumerate who
+ * already has access.
+ *
+ * Deliberately does NOT downgrade someone who already has access:
+ *   - ACTIVE / PENDING: no-op (`created: false`). They're already in, or
+ *     already approved and waiting on their first sign-in — re-submitting
+ *     the form must not knock them back to REQUESTED.
+ *   - DENIED: terminal. We don't silently flip it back to REQUESTED (that
+ *     would let a rejected visitor re-trigger an admin notification email
+ *     on every resubmit) and report `already_denied` so the caller can
+ *     choose not to re-email the admins, while still showing the visitor
+ *     the same neutral success message.
+ *   - REQUESTED: refresh the request metadata (name/message may have
+ *     changed) but stay a no-op as far as "created" goes.
+ */
+export async function requestLobbyAccess({
+  lobbyId,
+  email,
+  name,
+  message,
+}: RequestLobbyAccessOptions): Promise<RequestLobbyAccessResult> {
+  const normalized = normalizeEmail(email);
+  if (!isValidEmailShape(normalized)) {
+    return { ok: false, reason: "invalid_email" };
+  }
+
+  const trimmedName = name?.trim() || null;
+  const trimmedMessage = message?.trim() || null;
+
+  const existing = await prisma.lobbyUser.findUnique({
+    where: { lobbyId_email: { lobbyId, email: normalized } },
+    select: { id: true, status: true },
+  });
+
+  if (existing) {
+    if (existing.status === "ACTIVE" || existing.status === "PENDING") {
+      return { ok: true, created: false };
+    }
+    if (existing.status === "DENIED") {
+      return { ok: false, reason: "already_denied" };
+    }
+    // status === "REQUESTED" — same request, refresh the metadata + timestamp.
+    await prisma.lobbyUser.update({
+      where: { id: existing.id },
+      data: {
+        requestedAt: new Date(),
+        requestName: trimmedName,
+        requestMessage: trimmedMessage,
+      },
+    });
+    return { ok: true, created: false };
+  }
+
+  await prisma.lobbyUser.create({
+    data: {
+      lobbyId,
+      email: normalized,
+      status: "REQUESTED",
+      requestedAt: new Date(),
+      requestName: trimmedName,
+      requestMessage: trimmedMessage,
+    },
+  });
+  return { ok: true, created: true };
 }
 
 /**
