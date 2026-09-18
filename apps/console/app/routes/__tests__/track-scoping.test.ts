@@ -37,6 +37,16 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+// The prisma mocks are untyped vi.fn()s, so `mock.calls` is inferred as `[]`
+// and indexing it is a type error. Read the first argument through an
+// unknown[] view instead.
+function firstArg(fn: { mock: { calls: unknown[][] } }): {
+  where?: Record<string, unknown>;
+} {
+  const args = fn.mock.calls[0] ?? [];
+  return (args[0] ?? {}) as { where?: Record<string, unknown> };
+}
+
 describe("track mutations are scoped by lobbyId", () => {
   it("updateTrack scopes the update by lobbyId and reports not-found for a track in another lobby", async () => {
     const { updateTrack } = await import("../../models/mutations/track.server");
@@ -51,7 +61,7 @@ describe("track mutations are scoped by lobbyId", () => {
     );
 
     expect(prismaMock.track.updateMany).toHaveBeenCalledTimes(1);
-    const call = prismaMock.track.updateMany.mock.calls[0][0] as { where?: Record<string, unknown> };
+    const call = firstArg(prismaMock.track.updateMany);
     expect(call.where).toMatchObject({ id: "track-1", lobbyId: "lobby-a" });
 
     expectNotFound(result);
@@ -68,7 +78,7 @@ describe("track mutations are scoped by lobbyId", () => {
     );
 
     expect(prismaMock.track.deleteMany).toHaveBeenCalledTimes(1);
-    const call = prismaMock.track.deleteMany.mock.calls[0][0] as { where?: Record<string, unknown> };
+    const call = firstArg(prismaMock.track.deleteMany);
     expect(call.where).toMatchObject({ id: "track-1", lobbyId: "lobby-a" });
 
     expectNotFound(result);
