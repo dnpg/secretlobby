@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
-import { Form, useLoaderData, useActionData, useNavigation, redirect } from "react-router";
+import { Form, useLoaderData, useActionData, useNavigation } from "react-router";
 import type { Route } from "./+types/_layout.lobby.team";
 import type { ColumnDef } from "@tanstack/react-table";
 import { cn } from "@secretlobby/ui";
@@ -20,25 +20,22 @@ const PERMISSION_LABELS: Record<string, string> = {
 const PERMISSION_KEYS = Object.keys(PERMISSION_LABELS);
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const { getSession, requireUserAuth, getCsrfToken } = await import("@secretlobby/auth");
-  const { getLobbyById } = await import("~/models/queries/lobby.server");
-  const { getTeamRoles, getTeamMembers } = await import("~/models/queries/team.server");
-
-  const { session } = await getSession(request);
-  requireUserAuth(session);
-
-  const accountId = session.currentAccountId;
-  if (!accountId) throw redirect("/login");
+  const { getCsrfToken } = await import("@secretlobby/auth");
+  const { requireLobbyPermission } = await import("@secretlobby/auth/lobby-permissions");
+  const { getTeamRoles, getTeamMembers, getTeamInvites } = await import("~/models/queries/team.server");
 
   const { lobbyId } = params;
-  if (!lobbyId) throw redirect("/lobbies");
+  const { session, lobby, permissions } = await requireLobbyPermission(
+    request,
+    lobbyId,
+    "canManageTeam",
+    "/lobbies",
+  );
 
-  const lobby = await getLobbyById(lobbyId);
-  if (!lobby || lobby.accountId !== accountId) throw redirect("/lobbies");
-
-  const [roles, members, csrfToken] = await Promise.all([
-    getTeamRoles(accountId),
-    getTeamMembers(lobbyId),
+  const [roles, members, invites, csrfToken] = await Promise.all([
+    getTeamRoles(lobby.accountId),
+    getTeamMembers(lobby.id),
+    getTeamInvites(lobby.id),
     getCsrfToken(request),
   ]);
 
@@ -46,22 +43,27 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     lobby: { id: lobby.id, name: lobby.name },
     roles,
     members,
+    invites,
     currentUserId: session.userId,
+    canManageOwners: permissions.isOwner,
     csrfToken,
   };
 }
 
 export async function action({ request, params }: Route.ActionArgs) {
-  const { getSession, requireUserAuth } = await import("@secretlobby/auth");
+  const { requireLobbyPermission } = await import("@secretlobby/auth/lobby-permissions");
   const { csrfProtect } = await import("@secretlobby/auth/csrf");
-  const { getLobbyById } = await import("~/models/queries/lobby.server");
+  const { sendLobbyTeamInviteEmail } = await import("@secretlobby/email");
   const {
     createTeamRole,
     updateTeamRole,
     deleteTeamRole,
-    addTeamMember,
+    inviteTeamMember,
     updateTeamMemberRole,
     removeTeamMember,
+    revokeTeamInvite,
+    resendTeamInvite,
+    setTeamMemberOwner,
   } = await import("~/models/mutations/team.server");
   const { createLogger, formatError } = await import("@secretlobby/logger/server");
 
@@ -69,20 +71,21 @@ export async function action({ request, params }: Route.ActionArgs) {
 
   await csrfProtect(request);
 
-  const { session } = await getSession(request);
-  requireUserAuth(session);
-
-  const accountId = session.currentAccountId;
-  if (!accountId) return { error: "Not authenticated" };
-
   const { lobbyId } = params;
-  if (!lobbyId) return { error: "Lobby ID required" };
+  const { session, lobby, permissions } = await requireLobbyPermission(
+    request,
+    lobbyId,
+    "canManageTeam",
+    "/lobbies",
+  );
 
-  const lobby = await getLobbyById(lobbyId);
-  if (!lobby || lobby.accountId !== accountId) return { error: "Lobby not found" };
+  const accountId = lobby.accountId;
+  const userId = session.userId!;
 
   const formData = await request.formData();
   const intent = formData.get("intent");
+
+  const authUrl = process.env.AUTH_URL || "http://localhost:3001";
 
   try {
     switch (intent) {
@@ -142,23 +145,88 @@ export async function action({ request, params }: Route.ActionArgs) {
       case "add-member": {
         const email = (formData.get("email") as string || "").trim();
         const roleId = formData.get("roleId") as string;
+        // Only someone who already has full control of this lobby may hand
+        // out co-owner status — the checkbox is hidden client-side for
+        // everyone else, but a raw form post is untrusted.
+        const isOwner = permissions.isOwner && formData.get("isOwner") === "on";
         if (!email) return { error: "Email is required" };
         if (!roleId) return { error: "Please select a role" };
-        const result = await addTeamMember(lobbyId, accountId, email, roleId, session.userId!);
+
+        const result = await inviteTeamMember({
+          lobbyId: lobby.id,
+          accountId,
+          email,
+          roleId,
+          isOwner,
+          invitedById: userId,
+        });
         if (!result.ok) {
-          if (result.error === "user_not_found") return { error: "No user found with that email. They must have an account first." };
           if (result.error === "already_member") return { error: "That user is already a team member for this lobby" };
           if (result.error === "role_not_found") return { error: "Selected role not found" };
           return { error: "Failed to add member" };
         }
-        return { success: "Team member added" };
+
+        if (result.kind === "added") {
+          return { success: "Team member added" };
+        }
+
+        // kind === "invited" — they don't have an account on this
+        // account yet, so send them a link instead of adding them directly.
+        try {
+          const acceptUrl = `${authUrl}/team/accept/${result.token}`;
+          await sendLobbyTeamInviteEmail({
+            to: result.email,
+            lobbyName: lobby.name,
+            inviterName: session.userName || session.userEmail || "A teammate",
+            roleName: result.roleName,
+            acceptUrl,
+            expiresAt: result.expiresAt,
+          });
+        } catch (err) {
+          logger.error({ error: formatError(err), email: result.email, lobbyId: lobby.id }, "Failed to send team invite email");
+          return { error: `Invite created for ${result.email}, but the email failed to send. Use Resend to try again.` };
+        }
+        return { success: `Invitation sent to ${result.email}` };
+      }
+
+      case "resend-invite": {
+        const inviteId = formData.get("inviteId") as string;
+        if (!inviteId) return { error: "Invite ID required" };
+        const result = await resendTeamInvite(inviteId, lobby.id);
+        if (!result.ok) {
+          if (result.error === "cooldown") return { error: "This invite was sent recently. Please wait before resending." };
+          return { error: "Invite not found" };
+        }
+        try {
+          const acceptUrl = `${authUrl}/team/accept/${result.token}`;
+          await sendLobbyTeamInviteEmail({
+            to: result.email,
+            lobbyName: lobby.name,
+            inviterName: session.userName || session.userEmail || "A teammate",
+            roleName: result.roleName || "team member",
+            acceptUrl,
+            expiresAt: result.expiresAt,
+          });
+        } catch (err) {
+          logger.error({ error: formatError(err), email: result.email, lobbyId: lobby.id }, "Failed to resend team invite email");
+          return { error: "Failed to send invite email" };
+        }
+        return { success: `Sent a fresh invite to ${result.email}` };
+      }
+
+      case "revoke-invite": {
+        const inviteId = formData.get("inviteId") as string;
+        if (!inviteId) return { error: "Invite ID required" };
+        const result = await revokeTeamInvite(inviteId, lobby.id);
+        if (!result.ok) return { error: "Invite not found" };
+        return { success: "Invite revoked" };
       }
 
       case "update-member-role": {
         const memberId = formData.get("memberId") as string;
         const roleId = formData.get("roleId") as string;
         if (!memberId || !roleId) return { error: "Missing member or role" };
-        const result = await updateTeamMemberRole(memberId, roleId, lobbyId, accountId);
+        const result = await updateTeamMemberRole(memberId, roleId, lobby.id, accountId);
         if (!result.ok) {
           if (result.error === "role_not_found") return { error: "Selected role not found" };
           return { error: "Team member not found" };
@@ -166,10 +234,30 @@ export async function action({ request, params }: Route.ActionArgs) {
         return { success: "Member role updated" };
       }
 
+      case "set-owner": {
+        if (!permissions.isOwner) {
+          return { error: "Only an owner of this lobby can promote or demote co-owners" };
+        }
+        const memberId = formData.get("memberId") as string;
+        const isOwner = formData.get("isOwner") === "on";
+        if (!memberId) return { error: "Member ID required" };
+        const result = await setTeamMemberOwner(memberId, lobby.id, isOwner);
+        if (!result.ok) return { error: "Team member not found" };
+        return { success: isOwner ? "Member promoted to co-owner" : "Co-owner status removed" };
+      }
+
       case "remove-member": {
         const memberId = formData.get("memberId") as string;
         if (!memberId) return { error: "Member ID required" };
-        const result = await removeTeamMember(memberId, lobbyId);
+        const { prisma } = await import("@secretlobby/db");
+        const target = await prisma.lobbyTeamMember.findFirst({
+          where: { id: memberId, lobbyId: lobby.id },
+          select: { isOwner: true },
+        });
+        if (target?.isOwner && !permissions.isOwner) {
+          return { error: "Only an owner of this lobby can remove a co-owner" };
+        }
+        const result = await removeTeamMember(memberId, lobby.id);
         if (!result.ok) return { error: "Team member not found" };
         return { success: "Team member removed" };
       }
@@ -185,20 +273,33 @@ export async function action({ request, params }: Route.ActionArgs) {
 
 interface MemberRow {
   id: string;
+  isOwner: boolean;
   user: { name: string | null; firstName: string | null; email: string };
   role: { id: string; name: string };
   addedBy: { name: string | null; email: string } | null;
   addedAt: Date | string;
 }
 
+interface InviteRow {
+  id: string;
+  email: string;
+  isOwner: boolean;
+  expiresAt: Date | string;
+  updatedAt: Date | string;
+  role: { id: string; name: string } | null;
+  invitedBy: { name: string | null; email: string } | null;
+}
+
 function MemberActionsCell({
   member,
   roles,
   csrfToken,
+  canManageOwners,
 }: {
   member: MemberRow;
   roles: { id: string; name: string }[];
   csrfToken: string;
+  canManageOwners: boolean;
 }) {
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
@@ -237,6 +338,27 @@ function MemberActionsCell({
         </Form>
       ) : (
         <>
+          {canManageOwners && (
+            <Form method="post">
+              <input type="hidden" name="_csrf" value={csrfToken} />
+              <input type="hidden" name="intent" value="set-owner" />
+              <input type="hidden" name="memberId" value={member.id} />
+              <input type="hidden" name="isOwner" value={member.isOwner ? "" : "on"} />
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className={cn(
+                  "px-2 py-1 text-xs rounded transition border",
+                  member.isOwner
+                    ? "border-theme text-theme-secondary hover:text-theme-primary"
+                    : "border-(--color-brand-red)/30 text-(--color-brand-red) hover:bg-(--color-brand-red-muted)",
+                  isSubmitting ? "opacity-50 cursor-not-allowed" : "cursor-pointer",
+                )}
+              >
+                {member.isOwner ? "Remove Co-owner" : "Make Co-owner"}
+              </button>
+            </Form>
+          )}
           <button
             type="button"
             onClick={() => setEditingRole(true)}
@@ -250,10 +372,11 @@ function MemberActionsCell({
             <input type="hidden" name="memberId" value={member.id} />
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={isSubmitting || (member.isOwner && !canManageOwners)}
+              title={member.isOwner && !canManageOwners ? "Only an owner can remove a co-owner" : undefined}
               className={cn(
                 "px-2 py-1 text-xs rounded transition border border-red-500/30 text-red-500 hover:bg-red-500/10",
-                isSubmitting ? "opacity-50 cursor-not-allowed" : "cursor-pointer",
+                isSubmitting || (member.isOwner && !canManageOwners) ? "opacity-50 cursor-not-allowed" : "cursor-pointer",
               )}
             >
               Remove
@@ -265,8 +388,49 @@ function MemberActionsCell({
   );
 }
 
+function InviteRowActions({ invite, csrfToken }: { invite: InviteRow; csrfToken: string }) {
+  const navigation = useNavigation();
+  const isSubmitting = navigation.state === "submitting";
+
+  const cooldownEnd = new Date(invite.updatedAt).getTime() + 5 * 60 * 1000;
+  const onCooldown = cooldownEnd > Date.now();
+
+  return (
+    <div className="flex items-center justify-end gap-2">
+      <Form method="post">
+        <input type="hidden" name="_csrf" value={csrfToken} />
+        <input type="hidden" name="intent" value="resend-invite" />
+        <input type="hidden" name="inviteId" value={invite.id} />
+        <button
+          type="submit"
+          disabled={isSubmitting || onCooldown}
+          title={onCooldown ? "Sent recently — please wait before resending" : "Resend invite email"}
+          className="px-2 py-1 text-xs btn-secondary rounded transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          Resend
+        </button>
+      </Form>
+      <Form method="post">
+        <input type="hidden" name="_csrf" value={csrfToken} />
+        <input type="hidden" name="intent" value="revoke-invite" />
+        <input type="hidden" name="inviteId" value={invite.id} />
+        <button
+          type="submit"
+          disabled={isSubmitting}
+          className={cn(
+            "px-2 py-1 text-xs rounded transition border border-red-500/30 text-red-500 hover:bg-red-500/10",
+            isSubmitting ? "opacity-50 cursor-not-allowed" : "cursor-pointer",
+          )}
+        >
+          Revoke
+        </button>
+      </Form>
+    </div>
+  );
+}
+
 export default function LobbyTeamPage() {
-  const { lobby, roles, members, currentUserId, csrfToken } = useLoaderData<typeof loader>();
+  const { lobby, roles, members, invites, csrfToken, canManageOwners } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
@@ -298,8 +462,13 @@ export default function LobbyTeamPage() {
           const user = row.original.user;
           return (
             <div>
-              <div className="font-medium">
+              <div className="font-medium flex items-center gap-2">
                 {user.name || user.firstName || "—"}
+                {row.original.isOwner && (
+                  <span className="px-2 py-0.5 text-[10px] uppercase tracking-wide rounded-full bg-(--color-brand-red-muted) text-(--color-brand-red)">
+                    Owner
+                  </span>
+                )}
               </div>
               <div className="text-xs text-theme-muted">{user.email}</div>
             </div>
@@ -339,11 +508,12 @@ export default function LobbyTeamPage() {
             member={row.original}
             roles={roles.map((r) => ({ id: r.id, name: r.name }))}
             csrfToken={csrfToken}
+            canManageOwners={canManageOwners}
           />
         ),
       },
     ],
-    [roles, csrfToken],
+    [roles, csrfToken, canManageOwners],
   );
 
   return (
@@ -500,7 +670,9 @@ export default function LobbyTeamPage() {
                     placeholder="user@example.com"
                     className="input w-full"
                   />
-                  <p className="text-xs text-theme-muted mt-1">Must already have an account.</p>
+                  <p className="text-xs text-theme-muted mt-1">
+                    If they don't have an account yet, we'll email them an invite link.
+                  </p>
                 </div>
                 <div>
                   <label htmlFor="member-role" className="block text-sm font-medium mb-1">Role</label>
@@ -517,6 +689,12 @@ export default function LobbyTeamPage() {
                   </select>
                 </div>
               </div>
+              {canManageOwners && (
+                <label className="flex items-center gap-2 cursor-pointer text-sm">
+                  <input type="checkbox" name="isOwner" className="rounded border-theme accent-[var(--color-brand-red)]" />
+                  Make this person a co-owner (full control of this lobby)
+                </label>
+              )}
               <div className="flex items-center gap-3">
                 <button
                   type="submit"
@@ -552,6 +730,39 @@ export default function LobbyTeamPage() {
           }
         />
       </section>
+
+      {/* Pending Invites */}
+      {invites.length > 0 && (
+        <section>
+          <div className="mb-4">
+            <h2 className="text-xl font-semibold">Pending Invites</h2>
+            <p className="text-sm text-theme-secondary mt-1">
+              Invited people who haven't accepted yet.
+            </p>
+          </div>
+          <div className="space-y-3">
+            {(invites as InviteRow[]).map((invite) => (
+              <div key={invite.id} className="card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="font-medium flex items-center gap-2">
+                    {invite.email}
+                    {invite.isOwner && (
+                      <span className="px-2 py-0.5 text-[10px] uppercase tracking-wide rounded-full bg-(--color-brand-red-muted) text-(--color-brand-red)">
+                        Co-owner
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xs text-theme-muted">
+                    {invite.role?.name || "—"} · invited by {invite.invitedBy?.name || invite.invitedBy?.email || "—"} · expires{" "}
+                    {new Date(invite.expiresAt).toLocaleDateString()}
+                  </div>
+                </div>
+                <InviteRowActions invite={invite} csrfToken={csrfToken} />
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }
