@@ -33,6 +33,32 @@ export function emptyInlineDoc(): InlineDoc {
   return { type: "doc", content: [{ type: "paragraph" }] };
 }
 
+/** An inline doc pre-filled with one line of text, for seeded demo content. */
+export function inlineDocWithText(text: string): InlineDoc {
+  return {
+    type: "doc",
+    content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+  };
+}
+
+/** A heading sub-block carrying real text (used to seed a card's title row). */
+export function createHeadingBlock(
+  text: string,
+  level: HeadingBlockContent["level"] = 3,
+): Block {
+  const block = createBlock("heading");
+  (block.content as HeadingBlockContent).level = level;
+  (block.content as HeadingBlockContent).inline = inlineDocWithText(text);
+  return block;
+}
+
+/** A paragraph sub-block carrying real text. */
+export function createParagraphBlock(text: string): Block {
+  const block = createBlock("paragraph");
+  (block.content as ParagraphBlockContent).inline = inlineDocWithText(text);
+  return block;
+}
+
 // Build a fresh, empty paragraph block. Columns and cards are never empty —
 // when the user deletes the last block the reducer immediately pushes one of
 // these back so the surface always has a "Press '/' for commands" hint.
@@ -125,13 +151,18 @@ export function getDefaultBlockContent(type: BlockType): BlockContent {
         showTrackImage: false,
       } as PlayerBlockContent;
     case "card":
-      // Post-overhaul: a Card is a nested container of blocks. No more
-      // WYSIWYG `content` HTML; users add Heading / Paragraph / Image / etc.
-      // sub-blocks via the in-card slash menu. Seeded with a single empty
-      // paragraph so the card surface always shows a "Press '/' for
-      // commands" line and the user can start typing right away.
+      // A Card is a nested container of blocks. It arrives with a heading and
+      // a paragraph already filled in: a blank card gave no hint of what it
+      // was for and left the user to discover the in-card slash menu before
+      // anything appeared. Seeded text is easier to edit than to invent, and
+      // selecting a sub-block replaces its text in one keystroke.
       return {
-        blocks: [createEmptyParagraphBlock()],
+        blocks: [
+          createHeadingBlock("Card title"),
+          createParagraphBlock(
+            "Write a short description here. Select this text to replace it, or press '/' to add an image, a list or a quote.",
+          ),
+        ],
       } satisfies CardBlockContent;
     case "gallery":
       return {
@@ -230,20 +261,22 @@ export function createDefaultPageLayout(
   content.columns[0].blocks = [playerBlock, createEmptyParagraphBlock()];
 
   content.columns[1].name = "Right";
-  // Seed cards now hold nested blocks instead of a single HTML body. Each
-  // gets a Heading sub-block (as the title row) and a Paragraph placeholder
-  // so first-paint matches the old layout's visual weight.
+  // Seed cards hold nested blocks. They carry real copy rather than empty
+  // heading/paragraph shells, so a brand-new lobby looks like a page instead
+  // of a set of blank boxes and the user edits rather than invents.
   const aboutCard = createBlock("card");
-  (aboutCard.content as CardBlockContent).title = "About us";
   (aboutCard.content as CardBlockContent).blocks = [
-    createBlock("heading"),
-    createBlock("paragraph"),
+    createHeadingBlock("About us"),
+    createParagraphBlock(
+      "Tell people who you are. A couple of sentences is plenty — where you're from, what you sound like, what they're about to hear.",
+    ),
   ];
   const moreCard = createBlock("card");
-  (moreCard.content as CardBlockContent).title = "More about us";
   (moreCard.content as CardBlockContent).blocks = [
-    createBlock("heading"),
-    createBlock("paragraph"),
+    createHeadingBlock("The record"),
+    createParagraphBlock(
+      "Say something about this release: when it was written, who played on it, what you were going for.",
+    ),
   ];
   content.columns[1].blocks = [
     aboutCard,
