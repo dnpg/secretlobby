@@ -44,6 +44,7 @@ import type {
 import { PlayerBlock } from "./blocks/PlayerBlock";
 import { createBlock, VIEWPORT_WIDTHS } from "../state/helpers";
 import { findBlockLocation } from "../state/reducer";
+import { getPresetById, PRESET_DRAG_MIME } from "../state/presets";
 import { usePageBuilder } from "../state/provider";
 import { BlockRenderer } from "./BlockRenderer";
 import { LoginPagePreview } from "./LoginPagePreview";
@@ -90,6 +91,75 @@ export function Canvas({
       csrfToken={csrfToken}
       disableColumnSizeEditor={disableColumnSizeEditor}
     />
+  );
+}
+
+// =============================================================================
+// SectionPresetDropZone
+// -----------------------------------------------------------------------------
+// The canvas-side drop target for "section" presets dragged from the Add
+// palette (LeftRail → Palette.tsx, state/presets.ts). Native HTML5
+// drag/drop, not dnd-kit — the palette lives in a separate DndContext tree
+// (see the PRESET_DRAG_MIME comment in presets.ts), so this listens for the
+// browser's own dragover/drop events instead. Always appends to the end of
+// the page; a block preset dropped here (rather than onto a specific column
+// — see ColumnComponent.tsx) falls back to the last column of the last
+// section so the drag still does something useful.
+// =============================================================================
+function SectionPresetDropZone() {
+  const { state, dispatch } = usePageBuilder();
+  const [isOver, setIsOver] = useState(false);
+
+  const handleDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer.types.includes(PRESET_DRAG_MIME)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    setIsOver(true);
+  }, []);
+
+  const handleDragLeave = useCallback(() => setIsOver(false), []);
+
+  const handleDrop = useCallback(
+    (e: React.DragEvent<HTMLDivElement>) => {
+      setIsOver(false);
+      const presetId = e.dataTransfer.getData(PRESET_DRAG_MIME);
+      if (!presetId) return;
+      e.preventDefault();
+      const preset = getPresetById(presetId);
+      if (!preset) return;
+      const ctx = { defaultPlaylistId: state.defaultPlaylistId };
+      if (preset.kind === "section") {
+        dispatch({ type: "addSection", section: preset.build(ctx), select: true });
+        return;
+      }
+      const last = state.sections[state.sections.length - 1];
+      const column = last?.columns[0];
+      if (!last || !column) return;
+      dispatch({
+        type: "addBlock",
+        sectionId: last.id,
+        columnId: column.id,
+        block: preset.build(ctx),
+        select: true,
+      });
+    },
+    [state.sections, state.defaultPlaylistId, dispatch]
+  );
+
+  return (
+    <div
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+      className={cn(
+        "flex items-center justify-center gap-2 px-4 py-6 rounded-lg border border-dashed text-sm transition-colors",
+        isOver
+          ? "border-[var(--color-brand-red)] bg-[var(--color-brand-red-muted)] text-[var(--color-brand-red)]"
+          : "border-theme text-theme-muted"
+      )}
+    >
+      Drop a section here to add it to the page
+    </div>
   );
 }
 
@@ -613,6 +683,7 @@ function LobbyCanvas({
         onDragEnd={handleDragEnd}
       >
         <div className="space-y-4">{innerContent}</div>
+        {isEditing && <SectionPresetDropZone />}
         <DragOverlay>
           {activeBlock && (
             <div className="opacity-80 rotate-2 scale-105">
