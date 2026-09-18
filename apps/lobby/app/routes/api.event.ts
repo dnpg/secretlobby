@@ -1,5 +1,8 @@
 import type { Route } from "./+types/api.event";
-import { prisma, Prisma } from "@secretlobby/db";
+import { prisma } from "@secretlobby/db";
+// Type-only: importing Prisma as a value pulls the client into the browser
+// bundle (Rollup warns "Prisma is not exported by @secretlobby/db").
+import type { Prisma } from "@secretlobby/db";
 import { getSession } from "@secretlobby/auth";
 import {
   buildAnalyticsCookieHeaders,
