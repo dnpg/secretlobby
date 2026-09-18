@@ -30,8 +30,42 @@ vi.mock("@secretlobby/db", () => ({
       create: vi.fn(),
       update: vi.fn(),
     },
+    account: {
+      findUnique: vi.fn(),
+    },
+    // New-user signup creates the user, its account, the AccountUser link and
+    // a default lobby together, so the assertions below inspect the calls made
+    // on the transaction client rather than on `prisma` directly.
+    $transaction: vi.fn(),
   },
 }));
+
+/**
+ * Stands in for the interactive-transaction client. Returns the spies so a
+ * test can assert on what the transaction actually wrote.
+ */
+function mockNewUserSignup(newUser: unknown) {
+  const tx = {
+    user: { create: vi.fn().mockResolvedValue(newUser) },
+    account: {
+      create: vi.fn().mockResolvedValue({ id: "acct-1", slug: "new-user" }),
+      update: vi.fn().mockResolvedValue({}),
+    },
+    accountUser: { create: vi.fn().mockResolvedValue({}) },
+    lobby: { create: vi.fn().mockResolvedValue({ id: "lobby-1" }) },
+  };
+  vi.mocked(prisma.$transaction).mockImplementation(
+    (async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)) as never,
+  );
+  // No existing user on the first lookup; the implementation re-reads the row
+  // after the transaction commits, which is the second lookup.
+  vi.mocked(prisma.account.findUnique).mockResolvedValue(null);
+  vi.mocked(prisma.user.findUnique)
+    .mockReset()
+    .mockResolvedValueOnce(null)
+    .mockResolvedValue(newUser as never);
+  return tx;
+}
 
 describe("OAuth Google Client", () => {
   const originalEnv = process.env;
@@ -151,6 +185,7 @@ describe("Google OAuth Authentication", () => {
         email_verified: true,
       };
 
+      vi.mocked(prisma.account.findUnique).mockResolvedValue(null);
       vi.mocked(prisma.user.findUnique).mockResolvedValue(null);
 
       const createdUser = createMockUserWithAccounts({
@@ -161,11 +196,11 @@ describe("Google OAuth Authentication", () => {
         passwordHash: "",
       });
 
-      vi.mocked(prisma.user.create).mockResolvedValue(createdUser);
+      const tx = mockNewUserSignup(createdUser);
 
       const result = await authenticateWithGoogle(googleUser);
 
-      expect(prisma.user.create).toHaveBeenCalledWith({
+      expect(tx.user.create).toHaveBeenCalledWith({
         data: {
           email: "newuser@example.com",
           name: "New User",
@@ -173,8 +208,15 @@ describe("Google OAuth Authentication", () => {
           passwordHash: "",
           emailVerified: true,
         },
-        include: expect.any(Object),
       });
+      // Signup also provisions the account, the OWNER link and a default lobby.
+      expect(tx.account.create).toHaveBeenCalled();
+      expect(tx.accountUser.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ role: "OWNER" }) }),
+      );
+      expect(tx.lobby.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ isDefault: true }) }),
+      );
 
       expect(result).not.toBeNull();
       expect(result?.email).toBe("newuser@example.com");
@@ -188,10 +230,10 @@ describe("Google OAuth Authentication", () => {
         name: "New User",
       };
 
+      vi.mocked(prisma.account.findUnique).mockResolvedValue(null);
       vi.mocked(prisma.user.findUnique).mockResolvedValue(null);
-      vi.mocked(prisma.user.create).mockResolvedValue(
-        createMockUserWithAccounts({ email: "newuser@example.com" })
-      );
+      const created = createMockUserWithAccounts({ email: "newuser@example.com" });
+      const tx = mockNewUserSignup(created);
 
       await authenticateWithGoogle(googleUser);
 
@@ -200,11 +242,10 @@ describe("Google OAuth Authentication", () => {
         include: expect.any(Object),
       });
 
-      expect(prisma.user.create).toHaveBeenCalledWith({
+      expect(tx.user.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
           email: "newuser@example.com",
         }),
-        include: expect.any(Object),
       });
     });
 
@@ -214,14 +255,12 @@ describe("Google OAuth Authentication", () => {
         email: "minimal@example.com",
       };
 
-      vi.mocked(prisma.user.findUnique).mockResolvedValue(null);
-      vi.mocked(prisma.user.create).mockResolvedValue(
-        createMockUserWithAccounts({ email: "minimal@example.com" })
-      );
+      const created = createMockUserWithAccounts({ email: "minimal@example.com" });
+      const tx = mockNewUserSignup(created);
 
       await authenticateWithGoogle(googleUser);
 
-      expect(prisma.user.create).toHaveBeenCalledWith({
+      expect(tx.user.create).toHaveBeenCalledWith({
         data: {
           email: "minimal@example.com",
           name: null,
@@ -229,7 +268,6 @@ describe("Google OAuth Authentication", () => {
           passwordHash: "",
           emailVerified: true,
         },
-        include: expect.any(Object),
       });
     });
 
@@ -240,18 +278,15 @@ describe("Google OAuth Authentication", () => {
         email_verified: false, // Even if Google says false, we trust it
       };
 
-      vi.mocked(prisma.user.findUnique).mockResolvedValue(null);
-      vi.mocked(prisma.user.create).mockResolvedValue(
-        createMockUserWithAccounts()
-      );
+      const created = createMockUserWithAccounts();
+      const tx = mockNewUserSignup(created);
 
       await authenticateWithGoogle(googleUser);
 
-      expect(prisma.user.create).toHaveBeenCalledWith({
+      expect(tx.user.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
           emailVerified: true,
         }),
-        include: expect.any(Object),
       });
     });
 
@@ -261,18 +296,15 @@ describe("Google OAuth Authentication", () => {
         email: "googleonly@example.com",
       };
 
-      vi.mocked(prisma.user.findUnique).mockResolvedValue(null);
-      vi.mocked(prisma.user.create).mockResolvedValue(
-        createMockUserWithAccounts()
-      );
+      const created = createMockUserWithAccounts();
+      const tx = mockNewUserSignup(created);
 
       await authenticateWithGoogle(googleUser);
 
-      expect(prisma.user.create).toHaveBeenCalledWith({
+      expect(tx.user.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
           passwordHash: "",
         }),
-        include: expect.any(Object),
       });
     });
   });
@@ -403,10 +435,8 @@ describe("Google OAuth Authentication", () => {
         email: "user@example.com",
       };
 
-      vi.mocked(prisma.user.findUnique).mockResolvedValue(null);
-      vi.mocked(prisma.user.create).mockResolvedValue(
-        createMockUserWithAccounts()
-      );
+      const created = createMockUserWithAccounts();
+      const tx = mockNewUserSignup(created);
 
       const result = await authenticateWithGoogle(googleUser);
 
@@ -437,10 +467,8 @@ describe("Google OAuth Authentication", () => {
       const googleUser3 = { sub: "3", email: "user@company3.com" };
       const googleUser4 = { sub: "4", email: "user@notallowed.com" };
 
-      vi.mocked(prisma.user.findUnique).mockResolvedValue(null);
-      vi.mocked(prisma.user.create).mockResolvedValue(
-        createMockUserWithAccounts()
-      );
+      const created = createMockUserWithAccounts();
+      const tx = mockNewUserSignup(created);
 
       const result1 = await authenticateWithGoogle(googleUser1);
       const result2 = await authenticateWithGoogle(googleUser2);
@@ -461,10 +489,8 @@ describe("Google OAuth Authentication", () => {
         email: "user@example.com",
       };
 
-      vi.mocked(prisma.user.findUnique).mockResolvedValue(null);
-      vi.mocked(prisma.user.create).mockResolvedValue(
-        createMockUserWithAccounts()
-      );
+      const created = createMockUserWithAccounts();
+      const tx = mockNewUserSignup(created);
 
       const result = await authenticateWithGoogle(googleUser);
 
@@ -479,10 +505,8 @@ describe("Google OAuth Authentication", () => {
         email: "user@example.com",
       };
 
-      vi.mocked(prisma.user.findUnique).mockResolvedValue(null);
-      vi.mocked(prisma.user.create).mockResolvedValue(
-        createMockUserWithAccounts()
-      );
+      const created = createMockUserWithAccounts();
+      const tx = mockNewUserSignup(created);
 
       const result = await authenticateWithGoogle(googleUser);
 
@@ -497,10 +521,8 @@ describe("Google OAuth Authentication", () => {
         email: "user@anydomain.com",
       };
 
-      vi.mocked(prisma.user.findUnique).mockResolvedValue(null);
-      vi.mocked(prisma.user.create).mockResolvedValue(
-        createMockUserWithAccounts()
-      );
+      const created = createMockUserWithAccounts();
+      const tx = mockNewUserSignup(created);
 
       const result = await authenticateWithGoogle(googleUser);
 
@@ -544,26 +566,28 @@ describe("Google OAuth Authentication", () => {
       });
     });
 
-    it("should return user with empty accounts array for new user", async () => {
+    // Signing up through Google provisions an account and links the user to it
+    // as OWNER, so a brand-new user never comes back account-less. (This test
+    // previously asserted an empty accounts array, which stopped being true
+    // when account creation moved into the signup transaction.)
+    it("returns the new user already linked to their account as OWNER", async () => {
       const googleUser = {
         sub: "google-123",
         email: "newuser@example.com",
       };
 
-      const newUser = createMockUser({
+      const created = createMockUserWithAccounts({
         email: "newuser@example.com",
       });
-
-      vi.mocked(prisma.user.findUnique).mockResolvedValue(null);
-      vi.mocked(prisma.user.create).mockResolvedValue({
-        ...newUser,
-        accounts: [],
-      });
+      const tx = mockNewUserSignup(created);
 
       const result = await authenticateWithGoogle(googleUser);
 
       expect(result).not.toBeNull();
-      expect(result?.accounts).toEqual([]);
+      expect(result?.accounts).toHaveLength(1);
+      expect(tx.accountUser.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ role: "OWNER" }) }),
+      );
     });
   });
 });
