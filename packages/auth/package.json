@@ -16,6 +16,10 @@
       "types": "./src/password.server.ts",
       "import": "./src/password.server.ts"
     },
+    "./lobby-permissions": {
+      "types": "./src/lobby-permissions.server.ts",
+      "import": "./src/lobby-permissions.server.ts"
+    },
     "./lobby-password": {
       "types": "./src/lobby-password.server.ts",
       "import": "./src/lobby-password.server.ts"
