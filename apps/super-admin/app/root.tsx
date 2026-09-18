@@ -14,8 +14,14 @@ import { ColorModeProvider, type UserColorMode } from "@secretlobby/ui";
 import { prisma } from "@secretlobby/db";
 import { getPublicUrl } from "@secretlobby/storage";
 import { Toaster } from "sonner";
+import { securityHeaders } from "~/lib/security-headers.server";
 
 const GA_ID_RE = /^G[T]?-[A-Z0-9]+$/i;
+
+// Applies to every route in this app that doesn't export its own `headers()`.
+export function headers() {
+  return securityHeaders();
+}
 
 function parseCookie(cookieHeader: string | null, name: string): string | null {
   if (!cookieHeader) return null;

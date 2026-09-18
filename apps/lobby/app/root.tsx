@@ -13,6 +13,14 @@ import "./app.css";
 import { ColorModeProvider, ImageTransformProvider, type UserColorMode } from "@secretlobby/ui";
 import { prisma } from "@secretlobby/db";
 import { getPublicUrl } from "@secretlobby/storage";
+import { securityHeaders } from "~/lib/security-headers.server";
+
+// Applies to every route in this app that doesn't export its own `headers()`
+// (e.g. `app/routes/api.designer-preview.tsx`, which needs a different
+// `frame-ancestors` policy for the console's page-builder iframe).
+export function headers() {
+  return securityHeaders();
+}
 
 export const links: Route.LinksFunction = () => [
   { rel: "preconnect", href: "https://fonts.googleapis.com" },
