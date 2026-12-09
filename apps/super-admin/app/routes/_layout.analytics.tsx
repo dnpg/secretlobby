@@ -1,5 +1,6 @@
 import { Link, useLoaderData } from "react-router";
 import type { Route } from "./+types/_layout.analytics";
+import { requireAdminSession } from "~/lib/auth.server";
 import { AnalyticsView } from "@secretlobby/ui";
 import { getAnalyticsForPeriod, lastNDaysWindow } from "@secretlobby/db";
 
@@ -9,7 +10,8 @@ export function meta() {
 
 const WINDOW_DAYS = 30;
 
-export async function loader(_args: Route.LoaderArgs) {
+export async function loader({ request }: Route.LoaderArgs) {
+  await requireAdminSession(request);
   const { from, to } = lastNDaysWindow(WINDOW_DAYS);
   const data = await getAnalyticsForPeriod({ from, to });
   return { data, windowDays: WINDOW_DAYS };

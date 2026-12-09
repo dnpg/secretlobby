@@ -1,5 +1,6 @@
 import { useLoaderData, Link, Form } from "react-router";
 import type { Route } from "./+types/_layout.security.$ipAddress";
+import { requireAdminSession } from "~/lib/auth.server";
 import { useState } from "react";
 
 /**
@@ -128,14 +129,13 @@ export function meta({ params }: Route.MetaArgs) {
 }
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const { getSession, requireAdminRole, getCsrfToken } = await import("@secretlobby/auth");
+  const { getCsrfToken } = await import("@secretlobby/auth");
   const {
     getIPViolationHistory,
     getAllAccounts,
   } = await import("~/models/security/queries.server");
 
-  const { session } = await getSession(request);
-  requireAdminRole(session);
+  const session = await requireAdminSession(request);
 
   const ipAddress = params.ipAddress;
 
@@ -154,7 +154,6 @@ export async function loader({ request, params }: Route.LoaderArgs) {
 }
 
 export async function action({ request }: Route.ActionArgs) {
-  const { getSession, requireAdminRole } = await import("@secretlobby/auth");
   const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const {
     manuallyBlockIP,
@@ -162,8 +161,7 @@ export async function action({ request }: Route.ActionArgs) {
     clearViolations,
   } = await import("~/models/security/mutations.server");
 
-  const { session } = await getSession(request);
-  requireAdminRole(session);
+  const session = await requireAdminSession(request);
 
   // Verify CSRF token (uses HMAC validation)
   await csrfProtect(request);

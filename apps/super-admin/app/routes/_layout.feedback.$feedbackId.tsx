@@ -1,5 +1,6 @@
 import { useLoaderData, Form, useActionData, useNavigation, Link } from "react-router";
 import type { Route } from "./+types/_layout.feedback.$feedbackId";
+import { requireAdminSession } from "~/lib/auth.server";
 import { useEffect } from "react";
 import { toast } from "sonner";
 
@@ -8,13 +9,11 @@ export function meta({ data }: Route.MetaArgs) {
 }
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const { getSession, requireAdminRole } = await import("@secretlobby/auth");
   const { getFeedbackById } = await import("~/models/feedback/queries.server");
   const { getPublicUrl } = await import("@secretlobby/storage");
   const { redirect } = await import("react-router");
 
-  const { session } = await getSession(request);
-  requireAdminRole(session);
+  const session = await requireAdminSession(request);
 
   const { feedbackId } = params;
   if (!feedbackId) {
@@ -32,16 +31,19 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     url: getPublicUrl(attachment.key),
   }));
 
-  return { feedback: { ...feedback, attachments: attachmentsWithUrls } };
+  const { getCsrfToken } = await import("@secretlobby/auth");
+  const csrfToken = await getCsrfToken(request);
+
+  return { feedback: { ...feedback, attachments: attachmentsWithUrls }, csrfToken };
 }
 
 export async function action({ request, params }: Route.ActionArgs) {
-  const { getSession, requireAdminRole } = await import("@secretlobby/auth");
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { updateFeedbackStatus, deleteFeedback } = await import("~/models/feedback/mutations.server");
   const { redirect } = await import("react-router");
 
-  const { session } = await getSession(request);
-  requireAdminRole(session);
+  const session = await requireAdminSession(request);
+  await csrfProtect(request);
 
   const { feedbackId } = params;
   if (!feedbackId) {
@@ -81,7 +83,7 @@ export async function action({ request, params }: Route.ActionArgs) {
 }
 
 export default function FeedbackDetailPage() {
-  const { feedback } = useLoaderData<typeof loader>();
+  const { feedback, csrfToken } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
@@ -260,6 +262,7 @@ export default function FeedbackDetailPage() {
                 {feedback.status === "PENDING" && (
                   <Form method="post">
                     <input type="hidden" name="intent" value="mark-read" />
+                    <input type="hidden" name="_csrf" value={csrfToken} />
                     <button
                       type="submit"
                       disabled={isSubmitting}
@@ -272,6 +275,7 @@ export default function FeedbackDetailPage() {
                 {feedback.status !== "ARCHIVED" && (
                   <Form method="post">
                     <input type="hidden" name="intent" value="mark-archived" />
+                    <input type="hidden" name="_csrf" value={csrfToken} />
                     <button
                       type="submit"
                       disabled={isSubmitting}
@@ -284,6 +288,7 @@ export default function FeedbackDetailPage() {
                 {feedback.status === "ARCHIVED" && (
                   <Form method="post">
                     <input type="hidden" name="intent" value="mark-pending" />
+                    <input type="hidden" name="_csrf" value={csrfToken} />
                     <button
                       type="submit"
                       disabled={isSubmitting}
@@ -296,6 +301,7 @@ export default function FeedbackDetailPage() {
                 {feedback.status === "READ" && (
                   <Form method="post">
                     <input type="hidden" name="intent" value="mark-pending" />
+                    <input type="hidden" name="_csrf" value={csrfToken} />
                     <button
                       type="submit"
                       disabled={isSubmitting}
@@ -311,6 +317,7 @@ export default function FeedbackDetailPage() {
                   }
                 }}>
                   <input type="hidden" name="intent" value="delete" />
+                  <input type="hidden" name="_csrf" value={csrfToken} />
                   <button
                     type="submit"
                     disabled={isSubmitting}

@@ -1,8 +1,10 @@
 import { NavLink, Outlet, useLoaderData, redirect } from "react-router";
 import type { Route } from "./+types/_layout.accounts.$accountId";
+import { requireAdminSession } from "~/lib/auth.server";
 import { prisma } from "@secretlobby/db";
 
-export async function loader({ params }: Route.LoaderArgs) {
+export async function loader({ params, request }: Route.LoaderArgs) {
+  await requireAdminSession(request);
   const { accountId } = params;
 
   const account = await prisma.account.findUnique({
@@ -26,6 +28,7 @@ const navItems = [
   { to: ".", label: "Details", end: true },
   { to: "lobbies", label: "Lobbies" },
   { to: "users", label: "Users" },
+  { to: "visitors", label: "Visitors" },
 ];
 
 export default function AccountLayout() {

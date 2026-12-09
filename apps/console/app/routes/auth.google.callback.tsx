@@ -1,7 +1,11 @@
 import { redirect } from "react-router";
 import type { Route } from "./+types/auth.google.callback";
 import { getGoogleClient, authenticateWithGoogle, getSession, createSessionResponse, updateSession } from "@secretlobby/auth";
-import { checkLobbyAccess, normalizeEmail } from "@secretlobby/auth/lobby-access";
+import {
+  checkLobbyAccess,
+  isBlockedLobbyUserStatus,
+  normalizeEmail,
+} from "@secretlobby/auth/lobby-access";
 import { signLobbyOAuthHandoff } from "@secretlobby/auth/lobby-oauth";
 import { prisma, InvitationStatus } from "@secretlobby/db";
 
@@ -154,6 +158,19 @@ export async function loader({ request }: Route.LoaderArgs) {
         // Bounce to the lobby's actual path (default lobby → /, else
         // /<slug>) with the reason banner. lobbyPath was computed
         // above as `returnPath ?? (isDefault ? "/" : "/<slug>")`.
+        throw redirect(`${lobbyOrigin}${lobbyPath}${lobbyPath.includes("?") ? "&" : "?"}reason=not_authorized`);
+      }
+
+      // A pending (REQUESTED) or rejected (DENIED) access request is never
+      // admitted — nor overwritten to ACTIVE — by self-service sign-in, even
+      // if the lobby is currently open; only an admin approve/invite moves
+      // the row out of those states. Same rule as consumeLobbyMagicLink.
+      const existingLobbyUser = await prisma.lobbyUser.findUnique({
+        where: { lobbyId_email: { lobbyId: lobby.id, email } },
+        select: { status: true },
+      });
+      if (existingLobbyUser && isBlockedLobbyUserStatus(existingLobbyUser.status)) {
+        logger.info({ lobbyId }, "Lobby Google sign-in denied (request pending or denied)");
         throw redirect(`${lobbyOrigin}${lobbyPath}${lobbyPath.includes("?") ? "&" : "?"}reason=not_authorized`);
       }
 

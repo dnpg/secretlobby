@@ -163,7 +163,8 @@ function textToInlineDoc(text: string): InlineDoc {
 }
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const { getSession, requireUserAuth, getCsrfToken, generatePreviewToken } = await import("@secretlobby/auth");
+  const { getCsrfToken, generatePreviewToken } = await import("@secretlobby/auth");
+  const { requireLobbyPermission } = await import("@secretlobby/auth/lobby-permissions");
   const { getLobbyByIdWithMedia } = await import("~/models/queries/lobby.server");
   const { getAccountWithBasicInfo } = await import("~/models/queries/account.server");
   const { getLobbySettings } = await import("~/models/mutations/lobby.server");
@@ -189,18 +190,13 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     "~/lib/migrateLobbyToV3.server"
   );
 
-  const { session } = await getSession(request);
-  requireUserAuth(session);
-
-  const accountId = session.currentAccountId;
-  if (!accountId) {
-    throw redirect("/login");
-  }
-
-  const { lobbyId } = params;
-  if (!lobbyId) {
-    throw redirect("/lobbies");
-  }
+  const { lobby: lobbySummary } = await requireLobbyPermission(
+    request,
+    params.lobbyId,
+    "canEditDesign",
+  );
+  const lobbyId = lobbySummary.id;
+  const accountId = lobbySummary.accountId;
 
   // Which layout the canvas should edit — main lobby page (default) or the
   // separate login page. Both live in `Lobby.settings` JSON.
@@ -264,7 +260,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     loginLogoImageHeight = logoMedia?.height ?? null;
   }
 
-  if (!lobby || lobby.accountId !== accountId) {
+  if (!lobby) {
     throw redirect("/lobbies");
   }
 
@@ -389,7 +385,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   // HTTPS port implied by the protocol. The lobby app must be reachable at
   // `{account}.{coreDomain}` for cross-origin audio to work.
   const lobbyPort = isLocalDev ? ":3002" : "";
-  const lobbyOrigin = `${protocol}://${account.slug}.${baseDomain}${lobbyPort}`;
+  const lobbyOrigin = `${protocol}://${lobby.slug}.${baseDomain}${lobbyPort}`;
 
   // Mint a preview token so the page-builder canvas can hit the lobby's HLS
   // endpoints even when the lobby isn't published yet. Always generated —
@@ -404,11 +400,16 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   const lobbyAccess = await prismaForAccess.lobby.findUnique({
     where: { id: lobbyId },
     select: {
+      accessPolicy: true,
       identityEmail: true,
       identityGoogle: true,
       passwordRequired: true,
     },
   });
+  // Preview what the visitor will actually see: PUBLIC ignores identity
+  // flags, so a stale identityEmail must not preview an email wall.
+  const { effectiveLobbyIdentity } = await import("@secretlobby/auth/lobby-access");
+  const accessIdentity = lobbyAccess ? effectiveLobbyIdentity(lobbyAccess) : null;
 
   return {
     lobby: {
@@ -425,8 +426,8 @@ export async function loader({ request, params }: Route.LoaderArgs) {
       // see LoginPagePreview. The schema enforces booleans (not nullable)
       // so the fallback only kicks in for legacy lobbies that haven't
       // been hit by the migration yet.
-      identityEmail: lobbyAccess?.identityEmail ?? false,
-      identityGoogle: lobbyAccess?.identityGoogle ?? false,
+      identityEmail: accessIdentity?.identityEmail ?? false,
+      identityGoogle: accessIdentity?.identityGoogle ?? false,
       passwordRequired: lobbyAccess?.passwordRequired ?? false,
     },
     lobbyOrigin,
@@ -453,9 +454,8 @@ export async function loader({ request, params }: Route.LoaderArgs) {
 }
 
 export async function action({ request, params }: Route.ActionArgs) {
-  const { getSession, requireUserAuth } = await import("@secretlobby/auth");
+  const { requireLobbyPermission } = await import("@secretlobby/auth/lobby-permissions");
   const { csrfProtect } = await import("@secretlobby/auth/csrf");
-  const { getLobbyById } = await import("~/models/queries/lobby.server");
   const { mergeLobbySettings } = await import("~/models/mutations/lobby.server");
   const { updateLobbyThemeSettings, updateLobbyLoginPageSettings } = await import(
     "~/lib/content.server"
@@ -464,27 +464,13 @@ export async function action({ request, params }: Route.ActionArgs) {
   // CSRF validation first - reject before we touch any state.
   await csrfProtect(request);
 
-  const { session } = await getSession(request);
-  requireUserAuth(session);
-
-  const accountId = session.currentAccountId;
-  if (!accountId) {
-    return { error: "Not authenticated" };
-  }
-
-  const { lobbyId } = params;
-  if (!lobbyId) {
-    return { error: "Lobby ID required" };
-  }
-
-  // Ownership check - confirm the lobby belongs to the caller's account.
-  const lobby = await getLobbyById(lobbyId);
-  if (!lobby) {
-    return { error: "Lobby not found" };
-  }
-  if (lobby.accountId !== accountId) {
-    return Response.json({ error: "Forbidden" }, { status: 403 });
-  }
+  const { lobby } = await requireLobbyPermission(
+    request,
+    params.lobbyId,
+    "canEditDesign",
+  );
+  const lobbyId = lobby.id;
+  const accountId = lobby.accountId;
 
   const formData = await request.formData();
   const intent = formData.get("intent");

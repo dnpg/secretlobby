@@ -1,10 +1,13 @@
 import type { Route } from "./+types/terms";
+import { pageMeta, siteUrlFromMatches } from "~/lib/seo";
 
-export function meta() {
-  return [
-    { title: "Terms of Service - Secret Lobby" },
-    { name: "description", content: "Terms of Service for Secret Lobby - Read our terms and conditions for using our platform." },
-  ];
+export function meta({ matches }: Route.MetaArgs) {
+  return pageMeta({
+    siteUrl: siteUrlFromMatches(matches),
+    path: "/terms",
+    title: "Terms of Service - SecretLobby",
+    description: "Terms of Service for SecretLobby - Read our terms and conditions for using our platform.",
+  });
 }
 
 export default function Terms() {
@@ -15,7 +18,7 @@ export default function Terms() {
       {/* Header */}
       <header className="border-b border-gray-800">
         <div className="container mx-auto max-w-4xl px-4 py-6">
-          <a href="/" className="flex items-center gap-2 w-fit">
+          <a href="/" className="flex items-center gap-2 w-fit cursor-pointer">
             <img src="/secret-lobby-logo.svg" alt="Secret Lobby" className="w-8 h-8" />
             <span className="text-lg font-semibold">Secret Lobby</span>
           </a>
@@ -244,7 +247,7 @@ export default function Terms() {
 
         {/* Back to Home */}
         <div className="mt-12 pt-8 border-t border-gray-800">
-          <a href="/" className="text-[#ed1b2f] hover:text-[#ff3347] font-medium">
+          <a href="/" className="text-[#ed1b2f] hover:text-[#ff3347] font-medium cursor-pointer">
             &larr; Back to Home
           </a>
         </div>

@@ -15,24 +15,17 @@ interface PlaylistRow {
 }
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const { getSession, isAdmin, getCsrfToken } = await import("@secretlobby/auth");
-  const { getLobbyById } = await import("~/models/queries/lobby.server");
+  const { getCsrfToken } = await import("@secretlobby/auth");
+  const { requireLobbyPermission } = await import("@secretlobby/auth/lobby-permissions");
   const { getPlaylistsByLobbyIdWithTracks } = await import("~/models/queries/playlist.server");
   const { ensureDefaultPlaylistExists } = await import("~/models/mutations/playlist.server");
 
-  const { session } = await getSession(request);
-  if (!isAdmin(session)) {
-    return { playlists: [] as PlaylistRow[], lobbyName: "", lobbyId: "", csrfToken: "" };
-  }
-
-  const accountId = session.currentAccountId;
-  if (!accountId) throw redirect("/login");
-
-  const { lobbyId } = params;
-  if (!lobbyId) throw redirect("/lobbies");
-
-  const lobby = await getLobbyById(lobbyId);
-  if (!lobby || lobby.accountId !== accountId) throw redirect("/lobbies");
+  const { lobby, permissions } = await requireLobbyPermission(
+    request,
+    params.lobbyId,
+    "canViewLobby",
+  );
+  const lobbyId = lobby.id;
 
   // Make sure a default playlist exists so the list isn't empty on first visit.
   await ensureDefaultPlaylistExists(lobbyId);
@@ -46,6 +39,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     lobbyId,
     lobbyName: lobby.name,
     csrfToken,
+    permissions,
     playlists: playlists.map((p) => ({
       id: p.id,
       name: p.name,
@@ -56,24 +50,18 @@ export async function loader({ request, params }: Route.LoaderArgs) {
 }
 
 export async function action({ request, params }: Route.ActionArgs) {
-  const { getSession, isAdmin } = await import("@secretlobby/auth");
+  const { requireLobbyPermission } = await import("@secretlobby/auth/lobby-permissions");
   const { csrfProtect } = await import("@secretlobby/auth/csrf");
-  const { getLobbyById } = await import("~/models/queries/lobby.server");
   const { createPlaylist } = await import("~/models/mutations/playlist.server");
 
   await csrfProtect(request);
 
-  const { session } = await getSession(request);
-  if (!isAdmin(session)) return { error: "Unauthorized" };
-
-  const accountId = session.currentAccountId;
-  if (!accountId) return { error: "Not authenticated" };
-
-  const { lobbyId } = params;
-  if (!lobbyId) return { error: "Lobby ID required" };
-
-  const lobby = await getLobbyById(lobbyId);
-  if (!lobby || lobby.accountId !== accountId) return { error: "Lobby not found" };
+  const { lobby } = await requireLobbyPermission(
+    request,
+    params.lobbyId,
+    "canManageContent",
+  );
+  const lobbyId = lobby.id;
 
   const formData = await request.formData();
   const intent = formData.get("intent");
@@ -115,10 +103,11 @@ function ChevronIcon() {
 }
 
 export default function LobbyPlaylistsIndex() {
-  const { playlists, lobbyId, csrfToken } = useLoaderData<typeof loader>();
+  const { playlists, lobbyId, csrfToken, permissions } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
+  const canManageContent = permissions.canManageContent;
   const [isCreating, setIsCreating] = useState(false);
   const [newName, setNewName] = useState("");
 
@@ -146,7 +135,7 @@ export default function LobbyPlaylistsIndex() {
             Manage this lobby's playlists. Click a playlist to edit its tracks.
           </p>
         </div>
-        {!isCreating && (
+        {!isCreating && canManageContent && (
           <button
             type="button"
             onClick={() => setIsCreating(true)}
@@ -157,7 +146,7 @@ export default function LobbyPlaylistsIndex() {
         )}
       </div>
 
-      {isCreating && (
+      {isCreating && canManageContent && (
         <Form
           method="post"
           className="flex items-center gap-2 bg-theme-secondary rounded-xl border border-theme p-3"
@@ -199,13 +188,15 @@ export default function LobbyPlaylistsIndex() {
           <p className="text-theme-secondary mb-4">
             No playlists yet. Create one to start adding tracks.
           </p>
-          <button
-            type="button"
-            onClick={() => setIsCreating(true)}
-            className="px-4 py-2 btn-primary rounded-lg transition cursor-pointer"
-          >
-            Create playlist
-          </button>
+          {canManageContent && (
+            <button
+              type="button"
+              onClick={() => setIsCreating(true)}
+              className="px-4 py-2 btn-primary rounded-lg transition cursor-pointer"
+            >
+              Create playlist
+            </button>
+          )}
         </div>
       ) : (
         <div

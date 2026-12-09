@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Form, redirect, useActionData, useLoaderData } from "react-router";
 import type { Route } from "./+types/_layout.profile";
+import { requireAdminSession } from "~/lib/auth.server";
 import { cn } from "@secretlobby/ui";
 import { PASSWORD_REQUIREMENTS, checkPasswordRequirements } from "@secretlobby/auth/requirements";
 import { toast } from "sonner";
@@ -8,10 +9,7 @@ import { updateOwnPassword } from "~/models/users/mutations.server";
 import { updateUserAdmin } from "~/models/users/mutations.server";
 
 export async function loader({ request }: Route.LoaderArgs) {
-  const { getSession, requireUserAuth } = await import("@secretlobby/auth");
-
-  const { session } = await getSession(request);
-  requireUserAuth(session, "/login");
+  const session = await requireAdminSession(request);
   if (!session.userId) throw redirect("/login");
 
   const { prisma } = await import("@secretlobby/db");
@@ -27,10 +25,9 @@ export async function loader({ request }: Route.LoaderArgs) {
 }
 
 export async function action({ request }: Route.ActionArgs) {
-  const { getSession, requireUserAuth, updateSession } = await import("@secretlobby/auth");
+  const { updateSession } = await import("@secretlobby/auth");
 
-  const { session } = await getSession(request);
-  requireUserAuth(session, "/login");
+  const session = await requireAdminSession(request);
   const userId = session.userId;
   if (!userId) return { error: "Not authenticated" };
 

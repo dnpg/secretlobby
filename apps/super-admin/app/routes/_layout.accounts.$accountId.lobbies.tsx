@@ -1,5 +1,6 @@
-import { useLoaderData } from "react-router";
+import { Link, useLoaderData } from "react-router";
 import type { Route } from "./+types/_layout.accounts.$accountId.lobbies";
+import { requireAdminSession } from "~/lib/auth.server";
 import { prisma } from "@secretlobby/db";
 
 export function meta() {
@@ -7,12 +8,23 @@ export function meta() {
 }
 
 export async function loader({ params, request }: Route.LoaderArgs) {
+  await requireAdminSession(request);
   const { accountId } = params;
 
+  // Explicit select: `include` returns every Lobby scalar, and this payload is
+  // serialized into the page — `password` (AES ciphertext) and `settings` must
+  // never reach the browser.
   const lobbies = await prisma.lobby.findMany({
     where: { accountId },
     orderBy: { createdAt: "desc" },
-    include: {
+    select: {
+      id: true,
+      accountId: true,
+      name: true,
+      slug: true,
+      isPublished: true,
+      isDefault: true,
+      createdAt: true,
       _count: {
         select: {
           tracks: true,
@@ -24,13 +36,6 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   // Get base domain from environment
   const baseDomain = process.env.CORE_DOMAIN || "secretlobby.co";
 
-  // Get account slug for subdomain URLs
-  const account = await prisma.account.findUnique({
-    where: { id: accountId },
-    select: { slug: true },
-  });
-
-  // Detect if we're in local development
   const url = new URL(request.url);
   const hostname = request.headers.get("host") || url.hostname;
   const isLocalDev = hostname.includes("localhost") || hostname.includes(".local");
@@ -38,14 +43,13 @@ export async function loader({ params, request }: Route.LoaderArgs) {
 
   return {
     lobbies,
-    accountSlug: account?.slug || "",
     baseDomain,
     protocol,
   };
 }
 
 export default function AccountLobbies() {
-  const { lobbies, accountSlug, baseDomain, protocol } = useLoaderData<typeof loader>();
+  const { lobbies, baseDomain, protocol } = useLoaderData<typeof loader>();
 
   return (
     <div className="space-y-6">
@@ -68,9 +72,7 @@ export default function AccountLobbies() {
             </thead>
             <tbody>
               {lobbies.map((lobby) => {
-                const lobbyUrl = lobby.isDefault
-                  ? `${protocol}://${accountSlug}.${baseDomain}`
-                  : `${protocol}://${accountSlug}.${baseDomain}/${lobby.slug}`;
+                const lobbyUrl = `${protocol}://${lobby.slug}.${baseDomain}`;
 
                 return (
                   <tr key={lobby.id}>
@@ -105,14 +107,22 @@ export default function AccountLobbies() {
                       {new Date(lobby.createdAt).toLocaleDateString()}
                     </td>
                     <td>
-                      <a
-                        href={lobbyUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="link-primary transition text-sm"
-                      >
-                        View
-                      </a>
+                      <div className="flex items-center gap-3">
+                        <Link
+                          to={`/accounts/${lobby.accountId}/lobbies/${lobby.id}`}
+                          className="link-primary transition text-sm cursor-pointer"
+                        >
+                          Configure
+                        </Link>
+                        <a
+                          href={lobbyUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="link-primary transition text-sm cursor-pointer"
+                        >
+                          View
+                        </a>
+                      </div>
                     </td>
                   </tr>
                 );

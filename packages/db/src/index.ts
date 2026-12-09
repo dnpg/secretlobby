@@ -1,6 +1,22 @@
 // Re-export Prisma client singleton
 export { prisma, disconnectDb } from "./client.js";
 
+// Shared subdomain namespace rules (Lobby.slug and Account.slug collide)
+export {
+  RESERVED_SUBDOMAINS,
+  SUBDOMAIN_RE,
+  checkSubdomainAvailable,
+  slugifyHandle,
+  findAvailableSubdomain,
+  type SubdomainCheck,
+} from "./subdomain.js";
+
+// Super-admin notification bell (producers live in the other apps)
+export {
+  createAdminNotification,
+  type AdminNotificationType,
+} from "./notifications.js";
+
 // Re-export generated types for use across apps
 export type {
   Account,
@@ -27,6 +43,9 @@ export type {
   Feedback,
   FeedbackAttachment,
   AnalyticsEvent,
+  Integration,
+  IntegrationLog,
+  IntegrationEntity,
 } from "./generated/client/client.js";
 
 // Re-export enums

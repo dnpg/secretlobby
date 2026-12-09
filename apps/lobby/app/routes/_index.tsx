@@ -1,10 +1,11 @@
 import { useRef, useState, useEffect } from "react";
-import { useLoaderData, useActionData } from "react-router";
+import { useLoaderData, useActionData, useNavigation, Form } from "react-router";
 import type { Route } from "./+types/_index";
 import { resolveTenant, isLocalhost, getPreviewCookieHeader } from "~/lib/subdomain.server";
 import { prisma } from "@secretlobby/db";
 import { getSession, createSessionResponse, authenticateForLobby, isAuthenticatedForLobby } from "@secretlobby/auth";
 import { verifyLobbyPassword } from "@secretlobby/auth/lobby-password";
+import { effectiveLobbyIdentity, lobbyRequiresSignIn } from "@secretlobby/auth/lobby-access";
 import {
   getSiteContent,
   getSitePassword,
@@ -632,6 +633,7 @@ export async function loader({ request }: Route.LoaderArgs) {
       // defaults because localhost dev only uses the legacy
       // password-only gate.
       accessMode: null as LoginAccessMode | null,
+      requestAccessMode: false,
       loginReasonMessage: null as string | null,
       magicLinkExpiresInDays: 7,
     };
@@ -680,6 +682,7 @@ export async function loader({ request }: Route.LoaderArgs) {
       pageLayout: null as null,
       themeSettings: defaultDarkTheme,
       accessMode: null as LoginAccessMode | null,
+      requestAccessMode: false,
       loginReasonMessage: null as string | null,
       magicLinkExpiresInDays: 7,
     };
@@ -688,20 +691,17 @@ export async function loader({ request }: Route.LoaderArgs) {
   const { account } = tenant;
   let { lobby } = tenant;
 
-  // Backfill access controls for imported data. The Prisma migration
-  // `20260522120000_add_lobby_access_controls` ran `UPDATE "Lobby" SET
-  // "passwordRequired" = true WHERE "password" IS NOT NULL AND
-  // "password" <> ''` once. After a database import the column defaults
-  // may disagree with the actual password state — a lobby with a password
-  // would appear open. Fix it lazily on read and persist so it only fires
-  // once.
-  if (lobby.password && !lobby.passwordRequired) {
-    lobby = { ...lobby, passwordRequired: true };
-    void prisma.$executeRawUnsafe(
-      `UPDATE "Lobby" SET "passwordRequired" = true WHERE "id" = $1 AND "password" IS NOT NULL AND "password" <> ''`,
-      lobby.id
-    ).catch(() => {});
-  }
+  // NOTE: there used to be a lazy backfill here that set `passwordRequired`
+  // to true whenever a `password` value was present, and persisted it. It was
+  // meant to repair imported data where the flag and the stored password
+  // disagreed. It had to go: turning the password gate OFF in the console
+  // leaves the old password in the column, so the next visitor to the lobby
+  // silently switched the gate back on and wrote that to the database. The
+  // admin's setting could not be made to stick.
+  //
+  // `passwordRequired` is now the single source of truth. The one-time repair
+  // for imported rows is already done by the migration
+  // `20260522120000_add_lobby_access_controls`.
 
   // Check if lobby requires password and user is authenticated for THIS specific lobby
   const isAuthenticated = isAuthenticatedForLobby(session, lobby.id);
@@ -714,9 +714,13 @@ export async function loader({ request }: Route.LoaderArgs) {
   // consume / Google finish) redirect back to this URL with
   // `?reason=<code>`; we surface the matching banner via
   // `resolveLoginReasonMessage`.
-  const needsLogin =
-    !isAuthenticated &&
-    (lobby.passwordRequired || lobby.identityEmail || lobby.identityGoogle);
+  //
+  // Identity flags only count for non-PUBLIC policies (see
+  // effectiveLobbyIdentity): a lobby switched from "Email required" back to
+  // "Public" can still carry a stale `identityEmail = true`, and that must
+  // not put an email wall in front of a public lobby.
+  const identity = effectiveLobbyIdentity(lobby);
+  const needsLogin = !isAuthenticated && lobbyRequiresSignIn(lobby);
   // Backwards-compat name — preserved because downstream loader logic
   // gates on it ("don't fetch tracks when on the login screen").
   const needsPassword = needsLogin;
@@ -1214,7 +1218,7 @@ export async function loader({ request }: Route.LoaderArgs) {
         id: lobby.id,
         slug: lobby.slug,
         isDefault: lobby.isDefault,
-        identityGoogle: lobby.identityGoogle,
+        identityGoogle: identity.identityGoogle,
       })
     : null;
 
@@ -1228,10 +1232,10 @@ export async function loader({ request }: Route.LoaderArgs) {
   // off, we omit accessMode so LoginPanel falls back to its legacy
   // password-only render — same behavior as before this refactor.
   const accessMode =
-    needsLogin && (lobby.identityEmail || lobby.identityGoogle)
+    needsLogin && (identity.identityEmail || identity.identityGoogle)
       ? {
-          identityEmail: lobby.identityEmail,
-          identityGoogle: lobby.identityGoogle,
+          identityEmail: identity.identityEmail,
+          identityGoogle: identity.identityGoogle,
           passwordRequired: lobby.passwordRequired,
           googleSignInUrl,
           lobbySlug: lobby.slug,
@@ -1260,6 +1264,10 @@ export async function loader({ request }: Route.LoaderArgs) {
     requiresPassword: needsPassword,
     isAuthenticated: !needsPassword,
     accessMode,
+    // Surfaces the "Request access" form alongside the normal sign-in
+    // form on the login page. Only meaningful while `needsLogin` — an
+    // already-authenticated visitor never sees the login page at all.
+    requestAccessMode: needsLogin && lobby.accessPolicy === "REQUEST_ACCESS",
     loginReasonMessage,
     magicLinkExpiresInDays: LOGIN_MAGIC_LINK_EXPIRES_IN_DAYS,
     isPreview: tenant.isPreview,
@@ -1462,6 +1470,19 @@ export async function action({ request }: Route.ActionArgs) {
     });
   }
 
+  if (intent === "request-access") {
+    // The form only renders for REQUEST_ACCESS lobbies, but the endpoint is
+    // public — without this check anyone could POST the intent at an
+    // invite-only lobby to create their own LobbyUser row.
+    if (tenant.lobby.accessPolicy !== "REQUEST_ACCESS") {
+      return { requestAccess: true, error: "This lobby doesn't accept access requests." };
+    }
+    const { handleAccessRequestSubmission } = await import(
+      "~/lib/login-page.server"
+    );
+    return handleAccessRequestSubmission(request, tenant.lobby, formData);
+  }
+
   if (intent === "email" || formData.has("email")) {
     const { handleMagicLinkRequest } = await import("~/lib/login-page.server");
     return handleMagicLinkRequest(request, tenant.lobby, formData);
@@ -1486,6 +1507,132 @@ export async function action({ request }: Route.ActionArgs) {
 
   // Authenticate for this specific lobby only (supports multi-lobby sessions)
   return authenticateForLobby(request, tenant.lobby.id, redirectPath);
+}
+
+// Rendered below the normal sign-in panel (via LoginPanel's `belowPanel`
+// slot) when accessPolicy === "REQUEST_ACCESS" — lets a visitor who
+// isn't already approved ask an admin for access, alongside the regular
+// sign-in form used by people who've already been approved. Deliberately
+// a standalone panel rather than a LoginPanel mode: keeps this
+// lobby-specific flow out of the shared @secretlobby/lobby-template
+// component that the console's page-builder preview also renders.
+function RequestAccessPanel({
+  lp,
+  csrfToken,
+  submitted,
+  errorMessage,
+}: {
+  lp: LoginPageSettings;
+  csrfToken: string;
+  submitted: boolean;
+  errorMessage?: string | null;
+}) {
+  const navigation = useNavigation();
+  const isSubmitting = navigation.state === "submitting";
+
+  const inputStyle: React.CSSProperties = {
+    backgroundColor: "#ffffff",
+    borderColor: lp.panelBorderColor,
+    color: "#111827",
+  };
+  const labelStyle: React.CSSProperties = { color: lp.textColor, opacity: 0.85 };
+
+  return (
+    <div
+      className="w-full mt-4 rounded-2xl p-6 border text-sm"
+      style={{
+        backgroundColor: lp.panelBgColor,
+        borderColor: lp.panelBorderColor,
+        color: lp.textColor,
+      }}
+    >
+      {submitted ? (
+        <p style={{ color: lp.textColor, opacity: 0.85 }}>
+          If this lobby accepts requests, the owner will be in touch.
+        </p>
+      ) : (
+        <>
+          <p className="font-semibold mb-1" style={{ color: lp.textColor }}>
+            Don't have access yet?
+          </p>
+          <p className="mb-3" style={{ color: lp.textColor, opacity: 0.7 }}>
+            Ask the owner for access — they'll review your request.
+          </p>
+          {errorMessage && (
+            <div className="mb-3 text-red-400 text-xs" role="alert" aria-live="polite">
+              {errorMessage}
+            </div>
+          )}
+          <Form method="post" className="space-y-3">
+            <input type="hidden" name="_csrf" value={csrfToken} />
+            <input type="hidden" name="intent" value="request-access" />
+            <div>
+              <label
+                htmlFor="request-email"
+                className="block text-xs font-medium mb-1"
+                style={labelStyle}
+              >
+                Email
+              </label>
+              <input
+                type="email"
+                id="request-email"
+                name="email"
+                required
+                placeholder="you@example.com"
+                autoComplete="email"
+                className="w-full px-3 py-2 rounded-lg border text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                style={inputStyle}
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="request-name"
+                className="block text-xs font-medium mb-1"
+                style={labelStyle}
+              >
+                Name (optional)
+              </label>
+              <input
+                type="text"
+                id="request-name"
+                name="name"
+                placeholder="Your name"
+                className="w-full px-3 py-2 rounded-lg border text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                style={inputStyle}
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="request-message"
+                className="block text-xs font-medium mb-1"
+                style={labelStyle}
+              >
+                Message (optional)
+              </label>
+              <textarea
+                id="request-message"
+                name="message"
+                rows={2}
+                maxLength={500}
+                placeholder="Let them know why you'd like access"
+                className="w-full px-3 py-2 rounded-lg border text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                style={inputStyle}
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="w-full py-2 px-4 text-sm font-semibold rounded-lg border cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              style={{ borderColor: lp.panelBorderColor, color: lp.textColor }}
+            >
+              {isSubmitting ? "Sending..." : "Request access"}
+            </button>
+          </Form>
+        </>
+      )}
+    </div>
+  );
 }
 
 export default function LobbyIndex() {
@@ -1771,11 +1918,31 @@ export default function LobbyIndex() {
             csrfToken={data.csrfToken}
             wrapperClassName="flex-1 flex items-center justify-center overflow-hidden"
             belowPanel={
-              <LoginAutoplayToggle
-                enabled={autoplayEnabled}
-                onToggle={() => setAutoplayEnabled(!autoplayEnabled)}
-                settings={lp}
-              />
+              <>
+                <LoginAutoplayToggle
+                  enabled={autoplayEnabled}
+                  onToggle={() => setAutoplayEnabled(!autoplayEnabled)}
+                  settings={lp}
+                />
+                {data.requestAccessMode && (
+                  <RequestAccessPanel
+                    lp={lp}
+                    csrfToken={data.csrfToken}
+                    submitted={
+                      !!(
+                        actionData &&
+                        "requestAccess" in actionData &&
+                        "success" in actionData
+                      )
+                    }
+                    errorMessage={
+                      actionData && "requestAccess" in actionData && "error" in actionData
+                        ? actionData.error
+                        : null
+                    }
+                  />
+                )}
+              </>
             }
           />
           <SecretLobbyFooter floating />

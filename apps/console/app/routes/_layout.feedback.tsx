@@ -41,6 +41,7 @@ export async function loader({ request }: Route.LoaderArgs) {
 export async function action({ request }: Route.ActionArgs) {
   const { getSession, requireUserAuth } = await import("@secretlobby/auth");
   const { csrfProtect } = await import("@secretlobby/auth/csrf");
+  const { createAdminNotification } = await import("@secretlobby/db");
   const { createFeedbackWithAttachments, getSystemFeedbackNotificationEmail } = await import(
     "~/models/mutations/feedback.server"
   );
@@ -142,6 +143,13 @@ export async function action({ request }: Route.ActionArgs) {
       { feedbackId: feedback.id, attachmentCount: uploadedFiles.length },
       "Feedback created with attachments"
     );
+
+    await createAdminNotification({
+      type: "FEEDBACK_RECEIVED",
+      title: `New ${type.toLowerCase().replace("_", " ")}`,
+      message: subject.trim(),
+      data: { feedbackId: feedback.id, accountId, userId },
+    });
 
     // STEP 3: Send email notification (non-blocking)
     const [user, account, notificationEmail] = await Promise.all([

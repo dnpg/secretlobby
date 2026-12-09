@@ -15,6 +15,7 @@ import {
   DEFAULT_FEEDBACK_NOTIFICATION_BODY_HTML,
   DEFAULT_EMAIL_SUBJECTS,
 } from "./defaults.js";
+import { escapeHtml } from "./escape.js";
 
 export interface EmailTemplateRecord {
   subject: string;
@@ -42,14 +43,25 @@ function escapeRegExp(key: string): string {
   return key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function substitute(str: string, variables: Record<string, string | number>): string {
+function substitute(
+  str: string,
+  variables: Record<string, string | number>,
+  opts: { html: boolean },
+): string {
   let out = str;
   for (const [key, value] of Object.entries(variables)) {
     const escaped = escapeRegExp(key);
-    out = out.replace(new RegExp(`\\{\\{${escaped}\\}\\}`, "g"), String(value ?? ""));
+    // Values are plain text (names, feedback messages, URLs). In HTML parts
+    // they must be escaped; the subject is a plain-text header, so it isn't.
+    const replacement = opts.html ? escapeHtml(value) : String(value ?? "");
+    // Function form so `$&`, `$1`… in user text aren't treated as patterns.
+    out = out.replace(new RegExp(`\\{\\{${escaped}\\}\\}`, "g"), () => replacement);
   }
   return out;
 }
+
+const HTML = { html: true } as const;
+const TEXT = { html: false } as const;
 
 /**
  * Build full HTML and subject for a notification email.
@@ -87,23 +99,23 @@ export async function getAssembledEmail(
     ]);
 
     if (template) {
-      subject = substitute(template.subject, vars);
-      bodyHtml = substitute(template.bodyHtml, vars);
+      subject = substitute(template.subject, vars, TEXT);
+      bodyHtml = substitute(template.bodyHtml, vars, HTML);
     } else {
       subject = DEFAULT_EMAIL_SUBJECTS[templateKey as keyof typeof DEFAULT_EMAIL_SUBJECTS] ?? templateKey;
       bodyHtml = DEFAULT_BODIES[templateKey] ?? "";
-      bodyHtml = substitute(bodyHtml, vars);
+      bodyHtml = substitute(bodyHtml, vars, HTML);
     }
 
-    headerHtml = substitute(header?.html ?? DEFAULT_EMAIL_HEADER_HTML, vars);
-    footerHtml = substitute(footer?.html ?? DEFAULT_EMAIL_FOOTER_HTML, vars);
+    headerHtml = substitute(header?.html ?? DEFAULT_EMAIL_HEADER_HTML, vars, HTML);
+    footerHtml = substitute(footer?.html ?? DEFAULT_EMAIL_FOOTER_HTML, vars, HTML);
   } else {
     subject = DEFAULT_EMAIL_SUBJECTS[templateKey as keyof typeof DEFAULT_EMAIL_SUBJECTS] ?? templateKey;
-    subject = substitute(subject, vars);
+    subject = substitute(subject, vars, TEXT);
     bodyHtml = DEFAULT_BODIES[templateKey] ?? "";
-    bodyHtml = substitute(bodyHtml, vars);
-    headerHtml = substitute(DEFAULT_EMAIL_HEADER_HTML, vars);
-    footerHtml = substitute(DEFAULT_EMAIL_FOOTER_HTML, vars);
+    bodyHtml = substitute(bodyHtml, vars, HTML);
+    headerHtml = substitute(DEFAULT_EMAIL_HEADER_HTML, vars, HTML);
+    footerHtml = substitute(DEFAULT_EMAIL_FOOTER_HTML, vars, HTML);
   }
 
   const html =

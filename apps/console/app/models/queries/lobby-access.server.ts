@@ -26,7 +26,7 @@ export async function getLobbyAccessSettings(lobbyId: string) {
 export interface LobbyUserRow {
   id: string;
   email: string;
-  status: "PENDING" | "ACTIVE";
+  status: "PENDING" | "ACTIVE" | "REQUESTED" | "DENIED";
   googleSub: string | null;
   magicLinkSentAt: Date | null;
   invitedAt: Date | null;
@@ -78,6 +78,35 @@ export async function getLobbyUserById(id: string) {
       email: true,
       lobbyId: true,
       status: true,
+    },
+  });
+}
+
+export interface AccessRequestRow {
+  id: string;
+  email: string;
+  requestName: string | null;
+  requestMessage: string | null;
+  requestedAt: Date | null;
+}
+
+/**
+ * Outstanding REQUEST_ACCESS submissions awaiting review, oldest first
+ * (so the admin clears the backlog in the order people asked). Used by
+ * the console's Requests section above the invitee list.
+ */
+export async function getPendingAccessRequests(
+  lobbyId: string,
+): Promise<AccessRequestRow[]> {
+  return prisma.lobbyUser.findMany({
+    where: { lobbyId, status: "REQUESTED" },
+    orderBy: { requestedAt: "asc" },
+    select: {
+      id: true,
+      email: true,
+      requestName: true,
+      requestMessage: true,
+      requestedAt: true,
     },
   });
 }

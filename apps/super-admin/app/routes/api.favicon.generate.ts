@@ -3,6 +3,7 @@ import { prisma } from "@secretlobby/db";
 import { uploadFile, getFile, deleteFile, listFiles, getPublicUrl } from "@secretlobby/storage";
 import sharp from "sharp";
 import pngToIco from "png-to-ico";
+import { requireAdminSession } from "~/lib/auth.server";
 
 interface FaviconConfig {
   sourceKey?: string;
@@ -66,9 +67,14 @@ async function generateAndUploadManifest(config: FaviconConfig): Promise<void> {
 }
 
 export async function action({ request }: { request: Request }) {
+  await requireAdminSession(request);
+
   if (request.method !== "POST") {
     return data({ error: "Method not allowed" }, { status: 405 });
   }
+
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
+  await csrfProtect(request);
 
   const contentType = request.headers.get("content-type") || "";
 
@@ -312,7 +318,9 @@ export async function action({ request }: { request: Request }) {
 }
 
 // GET - Return current favicon status
-export async function loader() {
+export async function loader({ request }: { request: Request }) {
+  await requireAdminSession(request);
+
   const settings = await prisma.systemSettings.findUnique({
     where: { id: "default" },
   });

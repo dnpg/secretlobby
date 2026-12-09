@@ -1,7 +1,6 @@
-import { prisma } from "@secretlobby/db";
+import { prisma, checkSubdomainAvailable } from "@secretlobby/db";
 import { encryptLobbyPassword } from "@secretlobby/auth/lobby-password";
 
-const SLUG_RE = /^[a-z0-9-]+$/;
 
 export type UpdateLobbyCoreInput = {
   name: string;
@@ -24,19 +23,9 @@ export async function updateLobbyCore(
   if (!name || name.length < 2) {
     return { error: "Name must be at least 2 characters" };
   }
-  if (!slug || slug.length < 2) {
-    return { error: "Slug must be at least 2 characters" };
-  }
-  if (!SLUG_RE.test(slug)) {
-    return { error: "Slug can only contain lowercase letters, numbers, and hyphens" };
-  }
-
-  const existing = await prisma.lobby.findUnique({
-    where: { accountId_slug: { accountId, slug } },
-    select: { id: true },
-  });
-  if (existing && existing.id !== lobbyId) {
-    return { error: "A lobby with this slug already exists in this account" };
+  const available = await checkSubdomainAvailable(slug, { lobbyId });
+  if (!available.ok) {
+    return { error: available.error };
   }
 
   const current = await prisma.lobby.findUnique({
@@ -77,7 +66,12 @@ export async function updateLobbyCore(
 // =============================================================================
 
 export type LobbyAccessInput = {
-  accessPolicy: "PUBLIC" | "INVITE_ONLY" | "DOMAIN_ALLOWLIST";
+  accessPolicy:
+    | "PUBLIC"
+    | "EMAIL_REQUIRED"
+    | "INVITE_ONLY"
+    | "DOMAIN_ALLOWLIST"
+    | "REQUEST_ACCESS";
   identityEmail: boolean;
   identityGoogle: boolean;
   passwordRequired: boolean;
@@ -96,6 +90,7 @@ export async function updateLobbyAccessSettings(
   //      effectively a closed lobby.
   if (
     input.accessPolicy !== "PUBLIC" &&
+    input.accessPolicy !== "EMAIL_REQUIRED" &&
     !input.identityEmail &&
     !input.identityGoogle
   ) {

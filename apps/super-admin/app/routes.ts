@@ -17,11 +17,17 @@ export default [
       "routes/_layout.analytics.lobby.$lobbyId.tsx",
     ),
     route("accounts", "routes/_layout.accounts.tsx"),
+    route("lobbies", "routes/_layout.lobbies.tsx"),
     // Account detail routes with nested layout
     route("accounts/:accountId", "routes/_layout.accounts.$accountId.tsx", [
       index("routes/_layout.accounts.$accountId._index.tsx"),
       route("lobbies", "routes/_layout.accounts.$accountId.lobbies.tsx"),
+      route(
+        "lobbies/:lobbyId",
+        "routes/_layout.accounts.$accountId.lobbies.$lobbyId.tsx",
+      ),
       route("users", "routes/_layout.accounts.$accountId.users.tsx"),
+      route("visitors", "routes/_layout.accounts.$accountId.visitors.tsx"),
     ]),
     route("users", "routes/_layout.users.tsx", [
       index("routes/_layout.users._index.tsx"),
@@ -29,6 +35,7 @@ export default [
       route(":userId", "routes/_layout.users.$userId.tsx"),
     ]),
     route("domains", "routes/_layout.domains.tsx"),
+    route("maintenance", "routes/_layout.maintenance.tsx"),
     route("interested", "routes/_layout.interested.tsx"),
     route("invitations", "routes/_layout.invitations.tsx"),
     route("emails", "routes/_layout.emails.tsx", [
@@ -37,6 +44,8 @@ export default [
       route("elements/:key", "routes/_layout.emails.elements.$key.tsx"),
     ]),
     route("plans", "routes/_layout.plans.tsx"),
+    route("integrations", "routes/_layout.integrations.tsx"),
+    route("integrations/stripe", "routes/_layout.integrations.stripe.tsx"),
     route("staff", "routes/_layout.staff.tsx", [
       index("routes/_layout.staff._index.tsx"),
       route("search-users", "routes/_layout.staff.search-users.tsx"),

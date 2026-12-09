@@ -26,24 +26,3 @@ export async function updateAccountSubscription(
     data,
   });
 }
-
-export async function createAccount(data: {
-  name: string;
-  slug: string;
-  subscriptionTier?: string;
-}) {
-  return prisma.account.create({
-    data: {
-      name: data.name,
-      slug: data.slug,
-      subscriptionTier: data.subscriptionTier || "FREE",
-    },
-  });
-}
-
-export async function updateAccountDefaultLobby(accountId: string, defaultLobbyId: string) {
-  return prisma.account.update({
-    where: { id: accountId },
-    data: { defaultLobbyId },
-  });
-}

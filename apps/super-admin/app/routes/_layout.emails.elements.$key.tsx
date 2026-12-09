@@ -1,5 +1,6 @@
 import { useLoaderData, Form, useActionData, useNavigation, Link } from "react-router";
 import type { Route } from "./+types/_layout.emails.elements.$key";
+import { requireAdminSession } from "~/lib/auth.server";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
@@ -8,11 +9,9 @@ export function meta({ params }: Route.MetaArgs) {
 }
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const { getSession, requireAdminRole } = await import("@secretlobby/auth");
   const { prisma } = await import("@secretlobby/db");
 
-  const { session } = await getSession(request);
-  requireAdminRole(session);
+  const session = await requireAdminSession(request);
 
   const key = params.key;
   if (!key) throw new Response("Not found", { status: 404 });
@@ -34,15 +33,18 @@ export async function loader({ request, params }: Route.LoaderArgs) {
         ? { name: "Email Footer", html: defaults.DEFAULT_EMAIL_FOOTER_HTML }
         : null;
 
-  return { element, defaultContent: defaultForKey };
+  const { getCsrfToken } = await import("@secretlobby/auth");
+  const csrfToken = await getCsrfToken(request);
+
+  return { element, defaultContent: defaultForKey, csrfToken };
 }
 
 export async function action({ request, params }: Route.ActionArgs) {
-  const { getSession, requireAdminRole } = await import("@secretlobby/auth");
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { prisma } = await import("@secretlobby/db");
 
-  const { session } = await getSession(request);
-  requireAdminRole(session);
+  const session = await requireAdminSession(request);
+  await csrfProtect(request);
 
   const key = params.key;
   if (!key) return { error: "Missing key" };
@@ -63,7 +65,7 @@ export async function action({ request, params }: Route.ActionArgs) {
 }
 
 export default function EditElementPage() {
-  const { element, defaultContent } = useLoaderData<typeof loader>();
+  const { element, defaultContent, csrfToken } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
@@ -97,6 +99,7 @@ export default function EditElementPage() {
       </div>
 
       <Form method="post" className="space-y-6">
+        <input type="hidden" name="_csrf" value={csrfToken} />
         <div className="card p-6">
           <label className="block text-sm font-medium text-theme-secondary mb-2">Display name</label>
           <input

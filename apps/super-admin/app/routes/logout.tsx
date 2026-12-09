@@ -1,10 +1,12 @@
 import type { Route } from "./+types/logout";
-import { destroySession } from "@secretlobby/auth";
+// Imported from ~/lib/auth.server so the super-admin session cookie config
+// is applied (see app/lib/session-config.server.ts).
+import { destroyAdminSession } from "~/lib/auth.server";
 
 export async function action({ request }: Route.ActionArgs) {
-  return destroySession(request, "/login");
+  return destroyAdminSession(request, "/login");
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
-  return destroySession(request, "/login");
+  return destroyAdminSession(request, "/login");
 }

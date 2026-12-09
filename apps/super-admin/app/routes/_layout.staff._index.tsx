@@ -1,5 +1,6 @@
 import { Form, useLoaderData, useActionData, useNavigation, useFetcher } from "react-router";
 import type { Route } from "./+types/_layout.staff._index";
+import { requireAdminSession } from "~/lib/auth.server";
 import { useState, useEffect, useRef } from "react";
 import type { StaffRole } from "@secretlobby/db";
 import { PASSWORD_REQUIREMENTS, checkPasswordRequirements } from "@secretlobby/auth/requirements";
@@ -63,9 +64,8 @@ function PasswordRequirementsList({ password }: { password: string }) {
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
-  const { getSession, requireUserAuth, isStaffOwner } = await import("@secretlobby/auth");
-  const { session } = await getSession(request);
-  requireUserAuth(session, "/login");
+  const { isStaffOwner } = await import("@secretlobby/auth");
+  const session = await requireAdminSession(request);
 
   const { prisma } = await import("@secretlobby/db");
   const url = new URL(request.url);
@@ -93,6 +93,9 @@ export async function loader({ request }: Route.LoaderArgs) {
 
   const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
 
+  const { getCsrfToken } = await import("@secretlobby/auth");
+  const csrfToken = await getCsrfToken(request);
+
   return {
     staffList,
     totalCount,
@@ -101,18 +104,21 @@ export async function loader({ request }: Route.LoaderArgs) {
     pageSize: PAGE_SIZE,
     totalPages,
     canManageStaff: isStaffOwner(session),
+    csrfToken,
   };
 }
 
 export async function action({ request }: Route.ActionArgs) {
-  const { getSession, requireUserAuth, isStaffOwner } = await import("@secretlobby/auth");
+  const { isStaffOwner } = await import("@secretlobby/auth");
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { prisma } = await import("@secretlobby/db");
   const { addStaff, removeStaff, updateStaffRole } = await import("~/models/staff/mutations.server");
-  const { session } = await getSession(request);
-  requireUserAuth(session, "/login");
+  const session = await requireAdminSession(request);
   if (!isStaffOwner(session)) {
     return { error: "Forbidden" };
   }
+
+  await csrfProtect(request);
 
   const formData = await request.formData();
   const intent = formData.get("intent") as string;
@@ -212,7 +218,7 @@ const ROLES: { value: StaffRole; label: string }[] = [
 type UserOption = { id: string; email: string; name: string | null };
 
 export default function StaffIndexPage() {
-  const { staffList, totalCount, ownerCount, page, pageSize, totalPages, canManageStaff } = useLoaderData<typeof loader>();
+  const { staffList, totalCount, ownerCount, page, pageSize, totalPages, canManageStaff, csrfToken } = useLoaderData<typeof loader>();
   const actionData = useActionData<{ error?: string; success?: string } | null>();
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
@@ -393,6 +399,7 @@ export default function StaffIndexPage() {
           </div>
           <Form method="post" className="flex items-end">
             <input type="hidden" name="intent" value="add" />
+            <input type="hidden" name="_csrf" value={csrfToken} />
             <input type="hidden" name="userId" value={selectedUser?.id ?? ""} />
             <input type="hidden" name="role" value={assignRole} />
             <button
@@ -444,6 +451,7 @@ export default function StaffIndexPage() {
                 }}
               >
                 <input type="hidden" name="intent" value="create" />
+                <input type="hidden" name="_csrf" value={csrfToken} />
                 <div>
                   <label htmlFor="create-firstName" className="block text-sm font-medium text-theme-secondary mb-1">
                     First name
@@ -683,6 +691,7 @@ export default function StaffIndexPage() {
                   {canManageStaff && !(staff.role === "OWNER" && ownerCount <= 1) ? (
                     <Form method="post" className="inline">
                       <input type="hidden" name="intent" value="role" />
+                      <input type="hidden" name="_csrf" value={csrfToken} />
                       <input type="hidden" name="staffId" value={staff.id} />
                       <select
                         name="role"
@@ -708,6 +717,7 @@ export default function StaffIndexPage() {
                   {canManageStaff ? (
                     <Form method="post" onSubmit={(e) => !confirm("Remove Super Admin access for this user?") && e.preventDefault()}>
                       <input type="hidden" name="intent" value="remove" />
+                      <input type="hidden" name="_csrf" value={csrfToken} />
                       <input type="hidden" name="staffId" value={staff.id} />
                       <button
                         type="submit"

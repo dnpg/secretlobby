@@ -1,5 +1,6 @@
 import { useLoaderData } from "react-router";
 import type { Route } from "./+types/_layout.domains";
+import { requireAdminSession } from "~/lib/auth.server";
 import { prisma } from "@secretlobby/db";
 
 export function meta() {
@@ -7,9 +8,15 @@ export function meta() {
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
+  await requireAdminSession(request);
   const domains = await prisma.domain.findMany({
     orderBy: { createdAt: "desc" },
-    include: {
+    select: {
+      id: true,
+      domain: true,
+      status: true,
+      sslEnabled: true,
+      verifiedAt: true,
       account: {
         select: { name: true, slug: true },
       },

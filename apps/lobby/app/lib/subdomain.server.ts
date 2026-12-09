@@ -74,6 +74,23 @@ export interface TenantContext {
 }
 
 /**
+ * Account columns every tenant resolution path needs. Lobbies are selected with
+ * `true` (all scalars) so the resolved value really is a `Lobby` — a partial
+ * select silently drifts from `TenantContext`.
+ */
+const ACCOUNT_SELECT = {
+  id: true,
+  name: true,
+  slug: true,
+  subscriptionTier: true,
+  stripeCustomerId: true,
+  settings: true,
+  defaultLobbyId: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
+/**
  * Get the actual hostname from the request.
  * Handles Traefik/proxy headers (X-Forwarded-Host) and direct host header.
  */
@@ -179,12 +196,38 @@ function extractLobbySlugFromPath(request: Request): string | null {
 }
 
 /**
+ * An unpublished lobby is only visible with a preview token minted for that
+ * exact lobby + account. Returns the lobby (or null when the gate rejects it)
+ * and whether preview mode is active.
+ */
+function applyPreviewGate<T extends { id: string; isPublished: boolean }>(
+  lobby: T | null,
+  accountId: string,
+  previewTokenInfo: { lobbyId: string; accountId: string } | null,
+): { lobby: T | null; isPreview: boolean } {
+  if (!lobby || lobby.isPublished) return { lobby, isPreview: false };
+
+  if (
+    previewTokenInfo &&
+    previewTokenInfo.lobbyId === lobby.id &&
+    previewTokenInfo.accountId === accountId
+  ) {
+    console.log("[subdomain] Preview mode enabled for lobby:", lobby.id);
+    return { lobby, isPreview: true };
+  }
+
+  console.log("[subdomain] Lobby is unpublished and no valid preview token");
+  return { lobby: null, isPreview: false };
+}
+
+/**
  * Resolve the tenant (account + lobby) from the request.
  * Used in loaders to filter data by band_id.
  *
  * URL structure:
- * - {account}.secretlobby.co → default lobby
- * - {account}.secretlobby.co/{lobbySlug} → specific lobby
+ * - {lobby}.secretlobby.co → that lobby (Lobby.slug is globally unique)
+ * - {account}.secretlobby.co → legacy fallback: the account's default lobby
+ * - {account}.secretlobby.co/{lobbySlug} → legacy fallback: specific lobby
  * - custom-domain.com → lobby assigned to that domain
  * - custom-domain.com/{lobbySlug} → specific lobby on custom domain
  *
@@ -202,78 +245,61 @@ export async function resolveTenant(request: Request): Promise<TenantContext> {
   console.log("[subdomain] Lobby slug from path:", lobbySlugFromPath);
   console.log("[subdomain] Preview token valid:", !!previewTokenInfo);
 
-  // Try subdomain resolution first
+  // Try subdomain resolution first.
+  //
+  // `Lobby.slug` is the subdomain ({lobby}.secretlobby.co) and is globally
+  // unique, so it is resolved first. The legacy {account}.secretlobby.co form
+  // is kept as a fallback for accounts that have not been migrated yet; it
+  // serves the account's default lobby, optionally overridden by a path slug.
   if (subdomain) {
+    const lobbyBySlug = await prisma.lobby.findUnique({
+      where: { slug: subdomain },
+      include: { account: { select: ACCOUNT_SELECT } },
+    });
+
+    if (lobbyBySlug) {
+      const { account, ...lobby } = lobbyBySlug;
+      const { lobby: resolved, isPreview } = applyPreviewGate(
+        lobby,
+        account.id,
+        previewTokenInfo,
+      );
+
+      return {
+        account: account as any,
+        lobby: resolved,
+        subdomain,
+        lobbySlug: lobby.slug,
+        isCustomDomain: false,
+        isPreview,
+      };
+    }
+
     const account = await prisma.account.findUnique({
       where: { slug: subdomain },
-      select: {
-        id: true,
-        name: true,
-        slug: true,
-        subscriptionTier: true,
-        stripeCustomerId: true,
-        settings: true,
-        defaultLobbyId: true,
-        createdAt: true,
-        updatedAt: true,
-        lobbies: {
-          select: {
-            id: true,
-            name: true,
-            slug: true,
-            password: true,
-            passwordRequired: true,
-            accessPolicy: true,
-            identityEmail: true,
-            identityGoogle: true,
-            allowedDomains: true,
-            isDefault: true,
-            isPublished: true,
-            accountId: true,
-            settings: true,
-            title: true,
-            description: true,
-            createdAt: true,
-            updatedAt: true,
-          },
-        },
-      },
+      select: { ...ACCOUNT_SELECT, lobbies: true },
     });
 
     if (account) {
-      // Find the correct lobby based on path or default
-      let lobby = null;
-      let isPreview = false;
+      let lobby: (typeof account.lobbies)[number] | null = null;
 
       if (lobbySlugFromPath) {
-        // Try to find lobby by slug
         lobby = account.lobbies.find((l) => l.slug === lobbySlugFromPath) || null;
       }
 
-      // Fall back to default lobby if no path-based lobby found
       if (!lobby) {
         lobby = account.lobbies.find((l) => l.isDefault) || account.lobbies[0] || null;
       }
 
-      // Check if lobby is accessible
-      if (lobby) {
-        // If lobby is unpublished, check for valid preview token
-        if (!lobby.isPublished) {
-          if (previewTokenInfo && previewTokenInfo.lobbyId === lobby.id && previewTokenInfo.accountId === account.id) {
-            // Valid preview token - allow access
-            isPreview = true;
-            console.log("[subdomain] Preview mode enabled for lobby:", lobby.id);
-          } else {
-            // No valid preview token - deny access to unpublished lobby
-            console.log("[subdomain] Lobby is unpublished and no valid preview token");
-            lobby = null;
-          }
-        }
-      }
+      const { lobby: resolved, isPreview } = applyPreviewGate(
+        lobby,
+        account.id,
+        previewTokenInfo,
+      );
 
       return {
         account: account as any,
-        lobby: lobby || null,
+        lobby: resolved,
         subdomain,
         lobbySlug: lobbySlugFromPath,
         isCustomDomain: false,
@@ -297,38 +323,7 @@ export async function resolveTenant(request: Request): Promise<TenantContext> {
         status: true,
         lobbyId: true, // Check for per-lobby domain
         account: {
-          select: {
-            id: true,
-            name: true,
-            slug: true,
-            subscriptionTier: true,
-            stripeCustomerId: true,
-            settings: true,
-            defaultLobbyId: true,
-            createdAt: true,
-            updatedAt: true,
-            lobbies: {
-              select: {
-                id: true,
-                name: true,
-                slug: true,
-                password: true,
-                passwordRequired: true,
-                accessPolicy: true,
-                identityEmail: true,
-                identityGoogle: true,
-                allowedDomains: true,
-                isDefault: true,
-                isPublished: true,
-                accountId: true,
-                settings: true,
-                title: true,
-                description: true,
-                createdAt: true,
-                updatedAt: true,
-              },
-            },
-          },
+          select: { ...ACCOUNT_SELECT, lobbies: true },
         },
       },
     });
@@ -353,25 +348,13 @@ export async function resolveTenant(request: Request): Promise<TenantContext> {
         lobby = domain.account.lobbies.find((l) => l.isDefault) || domain.account.lobbies[0] || null;
       }
 
-      // Check if lobby is accessible
-      if (lobby) {
-        // If lobby is unpublished, check for valid preview token
-        if (!lobby.isPublished) {
-          if (previewTokenInfo && previewTokenInfo.lobbyId === lobby.id && previewTokenInfo.accountId === domain.account.id) {
-            // Valid preview token - allow access
-            isPreview = true;
-            console.log("[subdomain] Preview mode enabled for lobby:", lobby.id);
-          } else {
-            // No valid preview token - deny access to unpublished lobby
-            console.log("[subdomain] Lobby is unpublished and no valid preview token");
-            lobby = null;
-          }
-        }
-      }
+      const gated = applyPreviewGate(lobby, domain.account.id, previewTokenInfo);
+      lobby = gated.lobby;
+      isPreview = gated.isPreview;
 
       return {
         account: domain.account as any,
-        lobby: lobby || null,
+        lobby,
         subdomain: null,
         lobbySlug: lobbySlugFromPath,
         isCustomDomain: true,

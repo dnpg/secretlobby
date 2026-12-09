@@ -5,6 +5,7 @@ import type { UserRole } from "@secretlobby/db";
 import { PASSWORD_REQUIREMENTS, checkPasswordRequirements } from "@secretlobby/auth/requirements";
 import { cn } from "@secretlobby/ui";
 import { toast } from "sonner";
+import { requireAdminSession } from "~/lib/auth.server";
 
 function generateSecurePassword(): string {
   const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -28,6 +29,7 @@ export function meta({ data }: Route.MetaArgs) {
 }
 
 export async function loader({ params, request }: Route.LoaderArgs) {
+  await requireAdminSession(request);
   const { prisma } = await import("@secretlobby/db");
   const { userId } = params;
   if (!userId) {
@@ -35,9 +37,17 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   }
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    include: {
+    select: {
+      email: true,
+      firstName: true,
+      lastName: true,
+      name: true,
+      emailVerified: true,
       accounts: {
-        include: {
+        select: {
+          id: true,
+          accountId: true,
+          role: true,
           account: {
             select: { id: true, name: true, slug: true },
           },
@@ -66,10 +76,16 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     select: { id: true, name: true, slug: true },
   });
 
-  return { user, accounts };
+  const { getCsrfToken } = await import("@secretlobby/auth");
+  const csrfToken = await getCsrfToken(request);
+
+  return { user, accounts, csrfToken };
 }
 
 export async function action({ request, params }: Route.ActionArgs) {
+  await requireAdminSession(request);
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
+  await csrfProtect(request);
   const { updateUserAdmin, updateAccountUserRole, addUserToAccountAdmin, removeUserFromAccount } = await import(
     "~/models/users/mutations.server"
   );
@@ -156,7 +172,7 @@ const ROLES: { value: UserRole; label: string }[] = [
 ];
 
 export default function EditUserPage() {
-  const { user, accounts } = useLoaderData<typeof loader>();
+  const { user, accounts, csrfToken } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
@@ -206,6 +222,7 @@ export default function EditUserPage() {
         <h3 className="text-lg font-semibold mb-4 text-theme-primary">Profile</h3>
         <Form method="post">
           <input type="hidden" name="intent" value="update-profile" />
+          <input type="hidden" name="_csrf" value={csrfToken} />
           <div className="space-y-4">
             <div>
               <label htmlFor="email" className="block text-sm font-medium text-theme-secondary mb-1">
@@ -375,6 +392,7 @@ export default function EditUserPage() {
                 <div className="flex items-center gap-2">
                   <Form method="post" className="flex items-center gap-2">
                     <input type="hidden" name="intent" value="update-role" />
+                    <input type="hidden" name="_csrf" value={csrfToken} />
                     <input type="hidden" name="accountUserId" value={au.id} />
                     <select
                       name="role"
@@ -391,6 +409,7 @@ export default function EditUserPage() {
                   </Form>
                   <Form method="post" onSubmit={(e) => !confirm("Remove this user from the account?") && e.preventDefault()}>
                     <input type="hidden" name="intent" value="remove-account" />
+                    <input type="hidden" name="_csrf" value={csrfToken} />
                     <input type="hidden" name="accountUserId" value={au.id} />
                     <button
                       type="submit"
@@ -410,6 +429,7 @@ export default function EditUserPage() {
 
         <Form method="post" className="flex flex-wrap items-end gap-3">
           <input type="hidden" name="intent" value="add-account" />
+          <input type="hidden" name="_csrf" value={csrfToken} />
           <div>
             <label htmlFor="add-accountId" className="block text-sm text-theme-muted mb-1">
               Add to account

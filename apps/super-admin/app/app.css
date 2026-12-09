@@ -1,5 +1,11 @@
 @import "tailwindcss";
+@import "../../../packages/data-table/src/data-table.css";
 @source "../../../packages/ui/src/**/*.{ts,tsx}";
+/* Also scan @secretlobby/data-table — DataTable and its toolbar/pagination
+   carry their own utility classes and Tailwind's scanner does not follow
+   imports into workspace packages. This @source MUST exist in every app
+   that renders a DataTable. */
+@source "../../../packages/data-table/src/**/*.{ts,tsx}";
 
 /* Brand colors (white, black, red - same as Console) */
 :root {
@@ -12,6 +18,11 @@
 /* Dark theme (default) */
 :root,
 [data-theme="dark"] {
+  /* Tell the browser which palette to style native UI with. Without this the
+     UA styles form controls for light mode, so an <input> with a dark themed
+     background but no explicit colour renders black-on-dark and the value is
+     invisible. Also fixes scrollbars, date pickers and the autofill highlight. */
+  color-scheme: dark;
   --color-bg-primary: #0a0a0a;
   --color-bg-secondary: #0f0f0f;
   --color-bg-tertiary: #1a1a1a;
@@ -36,6 +47,7 @@
 
 /* Light theme */
 [data-theme="light"] {
+  color-scheme: light;
   --color-bg-primary: #fafafa;
   --color-bg-secondary: #ffffff;
   --color-bg-tertiary: #f4f4f5;
@@ -128,6 +140,21 @@
   border-radius: 0.75rem;
 }
 
+/* Form controls inherit the app's text colour. The UA default (`fieldtext`)
+   is not inherited, so a themed background without an explicit colour renders
+   as invisible black-on-dark text. */
+input,
+textarea,
+select {
+  color: var(--color-text-primary);
+  font: inherit;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--color-text-muted);
+}
+
 /* Input utility */
 @utility input-theme {
   background-color: var(--color-bg-tertiary);
@@ -143,46 +170,9 @@
   }
 }
 
-/* Table styles - professional clean look */
-.table-theme {
-  width: 100%;
-  border-collapse: collapse;
+/* .table-theme now lives in @secretlobby/data-table (imported at the top of
+   this file) so the console gets it too. */
 
-  thead {
-    background-color: var(--color-bg-tertiary);
-
-    th {
-      padding: 0.75rem 1.5rem;
-      text-align: left;
-      font-size: 0.75rem;
-      font-weight: 500;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      color: var(--color-text-secondary);
-      border-bottom: 1px solid var(--color-border);
-    }
-  }
-
-  tbody {
-    tr {
-      border-bottom: 1px solid var(--color-border);
-      transition: background-color 0.15s ease;
-
-      &:last-child {
-        border-bottom: none;
-      }
-
-      &:hover {
-        background-color: var(--color-bg-tertiary);
-      }
-    }
-
-    td {
-      padding: 1rem 1.5rem;
-      white-space: nowrap;
-    }
-  }
-}
 
 /* Hover background - use as hover:bg-theme-hover */
 @utility bg-theme-hover {

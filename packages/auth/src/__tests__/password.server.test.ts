@@ -114,6 +114,8 @@ describe("User Creation", () => {
         data: {
           email: "newuser@example.com",
           passwordHash: expect.any(String),
+          firstName: null,
+          lastName: null,
           name: "New User",
           emailVerified: false,
         },
@@ -132,6 +134,8 @@ describe("User Creation", () => {
         data: {
           email: "test@example.com",
           passwordHash: expect.any(String),
+          firstName: null,
+          lastName: null,
           name: null,
           emailVerified: false,
         },
@@ -148,6 +152,8 @@ describe("User Creation", () => {
         data: {
           email: "test@example.com",
           passwordHash: expect.any(String),
+          firstName: null,
+          lastName: null,
           name: null,
           emailVerified: false,
         },

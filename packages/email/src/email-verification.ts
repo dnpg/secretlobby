@@ -1,4 +1,5 @@
 import { sendMail } from "./transport.js";
+import { escapeHtml } from "./escape.js";
 
 interface SendEmailVerificationParams {
   to: string;
@@ -16,7 +17,8 @@ export async function sendEmailVerification({
   html: htmlOverride,
 }: SendEmailVerificationParams) {
   const from = process.env.EMAIL_FROM || "SecretLobby <noreply@secretlobby.co>";
-  const displayName = userName || "there";
+  const displayName = escapeHtml(userName || "there");
+  const verificationUrlHtml = escapeHtml(verificationUrl);
 
   const subject = subjectOverride ?? "Verify your email address";
   const defaultHtml = `
@@ -25,11 +27,11 @@ export async function sendEmailVerification({
         <p style="color: #4a4a6a; line-height: 1.6;">Hi ${displayName},</p>
         <p style="color: #4a4a6a; line-height: 1.6;">Thanks for signing up! Please verify your email address to get started with SecretLobby.</p>
         <div style="text-align: center; margin: 32px 0;">
-          <a href="${verificationUrl}" style="display: inline-block; background-color: #2563eb; color: white; padding: 12px 32px; border-radius: 8px; text-decoration: none; font-weight: 600;">Verify Email</a>
+          <a href="${verificationUrlHtml}" style="display: inline-block; background-color: #2563eb; color: white; padding: 12px 32px; border-radius: 8px; text-decoration: none; font-weight: 600;">Verify Email</a>
         </div>
         <p style="color: #4a4a6a; line-height: 1.6; font-size: 14px;">This link will expire in 24 hours. If you didn't create an account, you can safely ignore this email.</p>
         <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 32px 0;" />
-        <p style="color: #9ca3af; font-size: 12px;">If the button doesn't work, copy and paste this link into your browser:<br /><a href="${verificationUrl}" style="color: #2563eb;">${verificationUrl}</a></p>
+        <p style="color: #9ca3af; font-size: 12px;">If the button doesn't work, copy and paste this link into your browser:<br /><a href="${verificationUrlHtml}" style="color: #2563eb;">${verificationUrlHtml}</a></p>
       </div>
     `;
   const html = htmlOverride ?? defaultHtml;

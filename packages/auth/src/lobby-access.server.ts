@@ -3,7 +3,7 @@
 // Companion to lobby-password.server.ts. This module owns the runtime
 // decisions for two orthogonal axes on each Lobby:
 //
-//   * accessPolicy:   PUBLIC | INVITE_ONLY | DOMAIN_ALLOWLIST
+//   * accessPolicy:   PUBLIC | EMAIL_REQUIRED | INVITE_ONLY | DOMAIN_ALLOWLIST
 //   * identity flags: identityEmail (magic link) and identityGoogle (OAuth)
 //
 // Plus the password gate (passwordRequired) which composes on top.
@@ -104,13 +104,82 @@ export function isDomainAllowed(
   return allowedDomains.some((d) => d.trim().toLowerCase() === domain);
 }
 
+export type LobbySignInShape = Pick<
+  Lobby,
+  "accessPolicy" | "identityEmail" | "identityGoogle" | "passwordRequired"
+>;
+
+/**
+ * The identity methods that actually apply to a lobby, after the access
+ * policy has had its say:
+ *
+ *   - PUBLIC ignores the identity flags entirely. "Public" means no sign-in;
+ *     a stale `identityEmail` left behind by a previous "Email required"
+ *     choice must not put an email wall in front of a public lobby.
+ *   - EMAIL_REQUIRED always implies email identity.
+ *   - Every other policy uses the stored flags as-is.
+ */
+export function effectiveLobbyIdentity(lobby: LobbySignInShape): {
+  identityEmail: boolean;
+  identityGoogle: boolean;
+} {
+  if (lobby.accessPolicy === "PUBLIC") {
+    return { identityEmail: false, identityGoogle: false };
+  }
+  return {
+    identityEmail: lobby.identityEmail || lobby.accessPolicy === "EMAIL_REQUIRED",
+    identityGoogle: lobby.identityGoogle,
+  };
+}
+
+/**
+ * True iff an unauthenticated visitor must sign in (password and/or
+ * identity) before seeing the lobby. The password gate composes with any
+ * policy; identity methods only count for non-PUBLIC policies.
+ */
+export function lobbyRequiresSignIn(lobby: LobbySignInShape): boolean {
+  const { identityEmail, identityGoogle } = effectiveLobbyIdentity(lobby);
+  return lobby.passwordRequired || identityEmail || identityGoogle;
+}
+
 // =============================================================================
 // Access decision
 // =============================================================================
 
 export type LobbyAccessCheck =
   | { allowed: true }
-  | { allowed: false; reason: "invalid_email" | "not_invited" | "domain_not_allowed" };
+  | {
+      allowed: false;
+      reason: "invalid_email" | "not_invited" | "domain_not_allowed" | "not_approved";
+    };
+
+/**
+ * True iff a LobbyUser row counts as "let in by an admin" for the gated
+ * policies (INVITE_ONLY, REQUEST_ACCESS):
+ *
+ *   - status is PENDING or ACTIVE (never REQUESTED / DENIED), AND
+ *   - an admin touched it: `invitedAt` is stamped by every admin invite
+ *     (addLobbyInvitee, issueLobbyMagicLink with invitedByUserId) and
+ *     `reviewedAt` by approveAccessRequest.
+ *
+ * Self-service sign-in (magic link or Google while the lobby was open)
+ * creates PENDING/ACTIVE rows with neither stamp, so they don't qualify.
+ */
+export function isAdminSanctionedLobbyUser(row: {
+  status: LobbyUser["status"];
+  invitedAt: Date | null;
+  reviewedAt: Date | null;
+}): boolean {
+  if (row.status !== "ACTIVE" && row.status !== "PENDING") return false;
+  return row.invitedAt !== null || row.reviewedAt !== null;
+}
+
+/** Statuses a self-service sign-in (magic link, Google) must never admit or
+ * overwrite: an access request still awaiting review, or one an admin
+ * rejected. Only an admin action (approve / invite) moves a row out. */
+export function isBlockedLobbyUserStatus(status: LobbyUser["status"]): boolean {
+  return status === "REQUESTED" || status === "DENIED";
+}
 
 // Caller can pass either a full Lobby row or just the access-control
 // fields it cares about — keeps loaders from over-fetching.
@@ -143,6 +212,7 @@ export async function checkLobbyAccess(
 
   switch (lobby.accessPolicy) {
     case "PUBLIC":
+    case "EMAIL_REQUIRED":
       return { allowed: true };
 
     case "DOMAIN_ALLOWLIST":
@@ -151,13 +221,35 @@ export async function checkLobbyAccess(
         : { allowed: false, reason: "domain_not_allowed" };
 
     case "INVITE_ONLY": {
+      // Status matters, not mere existence — and so does who put the row
+      // there. A visitor can create their own LobbyUser row: REQUESTED via
+      // requestLobbyAccess, and PENDING/ACTIVE via a self-service magic link
+      // or Google sign-in while the lobby was PUBLIC / EMAIL_REQUIRED /
+      // DOMAIN_ALLOWLIST. Those must not count as an invite once the lobby
+      // switches to INVITE_ONLY. See isAdminSanctionedLobbyUser.
       const existing = await prisma.lobbyUser.findUnique({
         where: { lobbyId_email: { lobbyId: lobby.id, email: normalized } },
-        select: { id: true },
+        select: { status: true, invitedAt: true, reviewedAt: true },
       });
-      return existing
+      return existing && isAdminSanctionedLobbyUser(existing)
         ? { allowed: true }
         : { allowed: false, reason: "not_invited" };
+    }
+
+    case "REQUEST_ACCESS": {
+      // An approved requester is moved to PENDING (admin approved, hasn't
+      // signed in yet) and then ACTIVE on first sign-in — both count as
+      // "in." A row that's still REQUESTED (awaiting review) or DENIED
+      // (admin rejected it) must NOT get in, and neither may a row the
+      // visitor created themselves before the lobby switched to request
+      // access (see isAdminSanctionedLobbyUser).
+      const existing = await prisma.lobbyUser.findUnique({
+        where: { lobbyId_email: { lobbyId: lobby.id, email: normalized } },
+        select: { status: true, invitedAt: true, reviewedAt: true },
+      });
+      return existing && isAdminSanctionedLobbyUser(existing)
+        ? { allowed: true }
+        : { allowed: false, reason: "not_approved" };
     }
   }
 }
@@ -230,22 +322,19 @@ export async function issueLobbyMagicLink({
   return { token, expiresAt, lobbyUser };
 }
 
-export type ConsumeMagicLinkResult =
+export type PeekMagicLinkResult =
   | { ok: true; lobbyUser: LobbyUser }
-  | { ok: false; reason: "not_found" | "expired" };
+  | { ok: false; reason: "not_found" | "expired" | "not_approved" };
+
+export type ConsumeMagicLinkResult = PeekMagicLinkResult;
 
 /**
- * Look up a row by token, validate expiry, and atomically clear the token
- * + mark the user ACTIVE. Returns the post-update row on success.
- *
- * Single-use semantics: the token field is cleared on consume, so a
- * forwarded link will return `not_found` on the second click. Callers
- * should show the visitor a "request a new link" form rather than a hard
- * error — see apps/lobby auth.request-link route in Phase 2.
+ * Look up a live magic link WITHOUT consuming it, so the caller can run
+ * checkLobbyAccess against the row's lobby before anything is written.
+ * Refuses (and kills the token of) rows whose status is REQUESTED or
+ * DENIED — see isBlockedLobbyUserStatus.
  */
-export async function consumeLobbyMagicLink(
-  token: string,
-): Promise<ConsumeMagicLinkResult> {
+export async function peekLobbyMagicLink(token: string): Promise<PeekMagicLinkResult> {
   if (!token) return { ok: false, reason: "not_found" };
 
   const row = await prisma.lobbyUser.findUnique({
@@ -265,9 +354,47 @@ export async function consumeLobbyMagicLink(
     return { ok: false, reason: "expired" };
   }
 
+  if (isBlockedLobbyUserStatus(row.status)) {
+    await prisma.lobbyUser.updateMany({
+      where: { id: row.id, magicLinkToken: token },
+      data: { magicLinkToken: null, magicLinkExpiresAt: null },
+    });
+    return { ok: false, reason: "not_approved" };
+  }
+
+  return { ok: true, lobbyUser: row };
+}
+
+/**
+ * Validate a token (see peekLobbyMagicLink), then clear it and mark the
+ * user ACTIVE. Returns the post-update row on success.
+ *
+ * Never admits — or overwrites — a REQUESTED or DENIED row: a fresh link
+ * obtained while the lobby was open must not turn a pending or rejected
+ * access request into an approved member. The status guard is repeated in
+ * the write itself so a concurrent deny can't slip between read and write.
+ *
+ * Callers must run checkLobbyAccess BEFORE consuming (peek first), so a
+ * refused visitor's row isn't stamped ACTIVE.
+ *
+ * Single-use semantics: the token field is cleared on consume (the write
+ * is conditional on the token still being there), so a forwarded link —
+ * or a second, concurrent click — returns `not_found`.
+ */
+export async function consumeLobbyMagicLink(
+  token: string,
+): Promise<ConsumeMagicLinkResult> {
+  const peeked = await peekLobbyMagicLink(token);
+  if (!peeked.ok) return peeked;
+  const row = peeked.lobbyUser;
+
   const now = new Date();
-  const updated = await prisma.lobbyUser.update({
-    where: { id: row.id },
+  const { count } = await prisma.lobbyUser.updateMany({
+    where: {
+      id: row.id,
+      magicLinkToken: token,
+      status: { in: ["PENDING", "ACTIVE"] },
+    },
     data: {
       magicLinkToken: null,
       magicLinkExpiresAt: null,
@@ -276,8 +403,100 @@ export async function consumeLobbyMagicLink(
       lastSeenAt: now,
     },
   });
+  if (count === 0) return { ok: false, reason: "not_found" };
+
+  const updated = await prisma.lobbyUser.findUnique({ where: { id: row.id } });
+  if (!updated) return { ok: false, reason: "not_found" };
 
   return { ok: true, lobbyUser: updated };
+}
+
+// =============================================================================
+// Access requests (accessPolicy = REQUEST_ACCESS)
+// =============================================================================
+
+export interface RequestLobbyAccessOptions {
+  lobbyId: string;
+  email: string;
+  /** Visitor-supplied display name — optional, shown to the reviewing admin. */
+  name?: string;
+  /** Visitor-supplied short note — optional, shown to the reviewing admin. */
+  message?: string;
+}
+
+export type RequestLobbyAccessResult =
+  | { ok: true; created: boolean }
+  | { ok: false; reason: "invalid_email" | "already_denied" };
+
+/**
+ * Upsert a LobbyUser for (lobbyId, email) into the REQUESTED state so an
+ * admin can review it. Callers (the public lobby login page) must rate
+ * limit this — see RATE_LIMIT_CONFIGS.LOBBY_ACCESS_REQUEST — and should
+ * show a neutral confirmation regardless of the result, the same way
+ * handleMagicLinkRequest does, so this can't be used to enumerate who
+ * already has access.
+ *
+ * Deliberately does NOT downgrade someone who already has access:
+ *   - ACTIVE / PENDING: no-op (`created: false`). They're already in, or
+ *     already approved and waiting on their first sign-in — re-submitting
+ *     the form must not knock them back to REQUESTED.
+ *   - DENIED: terminal. We don't silently flip it back to REQUESTED (that
+ *     would let a rejected visitor re-trigger an admin notification email
+ *     on every resubmit) and report `already_denied` so the caller can
+ *     choose not to re-email the admins, while still showing the visitor
+ *     the same neutral success message.
+ *   - REQUESTED: refresh the request metadata (name/message may have
+ *     changed) but stay a no-op as far as "created" goes.
+ */
+export async function requestLobbyAccess({
+  lobbyId,
+  email,
+  name,
+  message,
+}: RequestLobbyAccessOptions): Promise<RequestLobbyAccessResult> {
+  const normalized = normalizeEmail(email);
+  if (!isValidEmailShape(normalized)) {
+    return { ok: false, reason: "invalid_email" };
+  }
+
+  const trimmedName = name?.trim() || null;
+  const trimmedMessage = message?.trim() || null;
+
+  const existing = await prisma.lobbyUser.findUnique({
+    where: { lobbyId_email: { lobbyId, email: normalized } },
+    select: { id: true, status: true },
+  });
+
+  if (existing) {
+    if (existing.status === "ACTIVE" || existing.status === "PENDING") {
+      return { ok: true, created: false };
+    }
+    if (existing.status === "DENIED") {
+      return { ok: false, reason: "already_denied" };
+    }
+    // status === "REQUESTED" — same request, refresh the metadata + timestamp.
+    await prisma.lobbyUser.update({
+      where: { id: existing.id },
+      data: {
+        requestedAt: new Date(),
+        requestName: trimmedName,
+        requestMessage: trimmedMessage,
+      },
+    });
+    return { ok: true, created: false };
+  }
+
+  await prisma.lobbyUser.create({
+    data: {
+      lobbyId,
+      email: normalized,
+      status: "REQUESTED",
+      requestedAt: new Date(),
+      requestName: trimmedName,
+      requestMessage: trimmedMessage,
+    },
+  });
+  return { ok: true, created: true };
 }
 
 /**

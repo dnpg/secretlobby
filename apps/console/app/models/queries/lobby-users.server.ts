@@ -17,7 +17,9 @@ import { prisma } from "@secretlobby/db";
 export interface LobbyUserListRow {
   id: string;
   email: string;
-  status: "PENDING" | "ACTIVE";
+  // All four LobbyUserStatus values: REQUESTED and DENIED arrived with the
+  // request-access policy, and a visitor list on such a lobby will contain them.
+  status: "REQUESTED" | "PENDING" | "ACTIVE" | "DENIED";
   googleSub: string | null;
   invitedByUserId: string | null;
   invitedByEmail: string | null;

@@ -15,7 +15,7 @@ interface ExistingLobby {
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
-  const { getSession, requireUserAuth } = await import("@secretlobby/auth");
+  const { getSession, requireUserAuth, getCsrfToken } = await import("@secretlobby/auth");
   const { getLobbiesByAccountId } = await import("~/models/queries/lobby.server");
   const { enforceAccountLimit } = await import("@secretlobby/payments/billing");
 
@@ -27,9 +27,10 @@ export async function loader({ request }: Route.LoaderArgs) {
     throw redirect("/login");
   }
 
-  const [limit, lobbies] = await Promise.all([
+  const [limit, lobbies, csrfToken] = await Promise.all([
     enforceAccountLimit({ accountId, kind: "lobbies" }),
     getLobbiesByAccountId(accountId),
+    getCsrfToken(request),
   ]);
 
   if (!limit.allowed) {
@@ -51,17 +52,22 @@ export async function loader({ request }: Route.LoaderArgs) {
       max: limit.max,
       planName: limit.plan.name,
     },
+    csrfToken,
   };
 }
 
 export async function action({ request }: Route.ActionArgs) {
   const { getSession, requireUserAuth, updateSession } = await import("@secretlobby/auth");
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { createLobby, duplicateLobby } = await import("~/models/mutations/lobby.server");
-  const { getLobbyBySlug, getLobbyById } = await import("~/models/queries/lobby.server");
+  const { getLobbyById } = await import("~/models/queries/lobby.server");
+  const { checkSubdomainAvailable } = await import("@secretlobby/db");
   const { enforceAccountLimit } = await import("@secretlobby/payments/billing");
   const { createLogger, formatError } = await import("@secretlobby/logger/server");
 
   const logger = createLogger({ service: "console:lobbies" });
+
+  await csrfProtect(request);
 
   const { session } = await getSession(request);
   requireUserAuth(session);
@@ -91,19 +97,11 @@ export async function action({ request }: Route.ActionArgs) {
     return { error: "Name must be at least 2 characters" };
   }
 
-  if (!slug || slug.length < 2) {
-    return { error: "Slug must be at least 2 characters" };
-  }
-
-  // Validate slug format (alphanumeric and hyphens only)
-  if (!/^[a-z0-9-]+$/.test(slug)) {
-    return { error: "Slug can only contain lowercase letters, numbers, and hyphens" };
-  }
-
-  // Check for duplicate slug
-  const existing = await getLobbyBySlug(accountId, slug);
-  if (existing) {
-    return { error: "A lobby with this slug already exists" };
+  // The slug becomes {slug}.{CORE_DOMAIN}, a namespace shared with Account.slug
+  // and the reserved app hosts — checkSubdomainAvailable covers all three.
+  const available = await checkSubdomainAvailable(slug);
+  if (!available.ok) {
+    return { error: available.error };
   }
 
   try {
@@ -153,7 +151,7 @@ function generateSlug(name: string): string {
 }
 
 export default function NewLobbyPage() {
-  const { existingLobbies, limits } = useLoaderData<typeof loader>();
+  const { existingLobbies, limits, csrfToken } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
@@ -199,6 +197,7 @@ export default function NewLobbyPage() {
         </p>
 
         <Form method="post" className="space-y-6">
+          <input type="hidden" name="_csrf" value={csrfToken} />
           {/* Name */}
           <div>
             <label htmlFor="name" className="block text-sm font-medium mb-2">

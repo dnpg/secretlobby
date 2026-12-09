@@ -16,9 +16,17 @@
       "types": "./src/password.server.ts",
       "import": "./src/password.server.ts"
     },
+    "./lobby-permissions": {
+      "types": "./src/lobby-permissions.server.ts",
+      "import": "./src/lobby-permissions.server.ts"
+    },
     "./lobby-password": {
       "types": "./src/lobby-password.server.ts",
       "import": "./src/lobby-password.server.ts"
+    },
+    "./media-key": {
+      "types": "./src/media-key.server.ts",
+      "import": "./src/media-key.server.ts"
     },
     "./lobby-access": {
       "types": "./src/lobby-access.server.ts",

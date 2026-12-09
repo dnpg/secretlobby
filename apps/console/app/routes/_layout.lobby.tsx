@@ -14,30 +14,25 @@ function PageBuilderIcon() {
 }
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const { getSession, requireUserAuth, updateSession, generatePreviewToken } = await import("@secretlobby/auth");
+  const { updateSession, generatePreviewToken, getCsrfToken } = await import("@secretlobby/auth");
+  const { requireLobbyPermission } = await import("@secretlobby/auth/lobby-permissions");
   const { getLobbyById } = await import("~/models/queries/lobby.server");
   const { getAccountWithBasicInfo } = await import("~/models/queries/account.server");
 
-  const { session } = await getSession(request);
-  requireUserAuth(session);
+  const { session, lobby: lobbySummary, permissions } = await requireLobbyPermission(
+    request,
+    params.lobbyId,
+    "canViewLobby",
+  );
 
-  const accountId = session.currentAccountId;
-  if (!accountId) {
-    throw redirect("/login");
-  }
-
-  const { lobbyId } = params;
-  if (!lobbyId) {
-    throw redirect("/lobbies");
-  }
-
-  // Fetch the lobby and account info
+  // The layout needs fields beyond id/accountId/name/slug (title, star,
+  // publish state), so fetch the full row now that access is confirmed.
   const [lobby, account] = await Promise.all([
-    getLobbyById(lobbyId),
-    getAccountWithBasicInfo(accountId),
+    getLobbyById(lobbySummary.id),
+    getAccountWithBasicInfo(lobbySummary.accountId),
   ]);
 
-  if (!lobby || lobby.accountId !== accountId) {
+  if (!lobby) {
     throw redirect("/lobbies");
   }
 
@@ -46,7 +41,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   }
 
   // Update session with current lobby if different
-  if (session.currentLobbyId !== lobbyId) {
+  if (session.currentLobbyId !== lobby.id) {
     await updateSession(request, {
       currentLobbyId: lobby.id,
       currentLobbySlug: lobby.slug,
@@ -55,7 +50,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
 
   // Generate preview token for unpublished lobbies
   const previewToken = !lobby.isPublished
-    ? generatePreviewToken(lobby.id, accountId)
+    ? generatePreviewToken(lobby.id, lobby.accountId)
     : null;
 
   // Build lobby URL
@@ -65,16 +60,14 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   const isLocalDev = hostname.includes("localhost") || hostname.includes(".local") || hostname.startsWith("127.0.0.1");
   const protocol = isLocalDev ? "http" : "https";
 
-  // Build the lobby URL (with lobby slug for non-default lobbies)
-  let lobbyUrl = `${protocol}://${account.slug}.${baseDomain}`;
-  if (!lobby.isDefault) {
-    lobbyUrl += `/${lobby.slug}`;
-  }
+  let lobbyUrl = `${protocol}://${lobby.slug}.${baseDomain}`;
 
   // Add preview token for unpublished lobbies
   if (previewToken) {
     lobbyUrl += `?preview=${previewToken}`;
   }
+
+  const csrfToken = await getCsrfToken(request);
 
   return {
     lobby: {
@@ -82,39 +75,33 @@ export async function loader({ request, params }: Route.LoaderArgs) {
       name: lobby.name,
       slug: lobby.slug,
       title: lobby.title,
-      isDefault: lobby.isDefault,
+      isStarred: lobby.isStarred,
       isPublished: lobby.isPublished,
     },
     lobbyUrl,
+    baseDomain,
+    csrfToken,
+    permissions,
   };
 }
 
 export async function action({ request, params }: Route.ActionArgs) {
-  const { getSession, requireUserAuth } = await import("@secretlobby/auth");
-  const { getLobbyById } = await import("~/models/queries/lobby.server");
-  const { updateLobby } = await import("~/models/mutations/lobby.server");
+  const { requireLobbyPermission } = await import("@secretlobby/auth/lobby-permissions");
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
+  const { updateLobby, toggleLobbyStar } = await import("~/models/mutations/lobby.server");
   const { createLogger, formatError } = await import("@secretlobby/logger/server");
 
   const logger = createLogger({ service: "console:lobby" });
 
-  const { session } = await getSession(request);
-  requireUserAuth(session);
+  await csrfProtect(request);
 
-  const accountId = session.currentAccountId;
-  if (!accountId) {
-    return { error: "Not authenticated" };
-  }
-
-  const { lobbyId } = params;
-  if (!lobbyId) {
-    return { error: "Lobby ID required" };
-  }
-
-  // Verify lobby belongs to account
-  const lobby = await getLobbyById(lobbyId);
-  if (!lobby || lobby.accountId !== accountId) {
-    return { error: "Lobby not found" };
-  }
+  // Publish/unpublish/star are settings-level powers.
+  const { lobby: lobbyRef } = await requireLobbyPermission(
+    request,
+    params.lobbyId,
+    "canEditSettings",
+  );
+  const lobbyId = lobbyRef.id;
 
   const formData = await request.formData();
   const intent = formData.get("intent");
@@ -129,6 +116,11 @@ export async function action({ request, params }: Route.ActionArgs) {
       case "unpublish": {
         await updateLobby(lobbyId, { isPublished: false });
         return { success: "Lobby unpublished" };
+      }
+
+      case "toggle-star": {
+        const updated = await toggleLobbyStar(lobbyId);
+        return { success: updated.isStarred ? "Lobby starred" : "Lobby unstarred" };
       }
 
       default:
@@ -160,10 +152,11 @@ function EyeIcon() {
 }
 
 export default function LobbyLayout() {
-  const { lobby, lobbyUrl } = useLoaderData<typeof loader>();
+  const { lobby, lobbyUrl, baseDomain, csrfToken, permissions } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
+  const canEditSettings = permissions.canEditSettings;
 
   useEffect(() => {
     if (actionData?.success) {
@@ -181,9 +174,40 @@ export default function LobbyLayout() {
         <div>
           <div className="flex items-center gap-3 flex-wrap">
             <h1 className="text-2xl font-bold">{lobby.title || lobby.name}</h1>
-            {lobby.isDefault && (
-              <span className="badge-brand">Default</span>
-            )}
+            {canEditSettings ? (
+              <Form method="post">
+                <input type="hidden" name="_csrf" value={csrfToken} />
+                <input type="hidden" name="intent" value="toggle-star" />
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className={cn(
+                    "p-1 rounded transition cursor-pointer",
+                    lobby.isStarred
+                      ? "text-(--color-brand-red)"
+                      : "text-theme-muted hover:text-theme-secondary",
+                    isSubmitting ? "opacity-50 cursor-not-allowed" : "cursor-pointer",
+                  )}
+                  title={lobby.isStarred ? "Unstar lobby" : "Star lobby"}
+                >
+                  {lobby.isStarred ? (
+                    <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
+                    </svg>
+                  ) : (
+                    <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
+                    </svg>
+                  )}
+                </button>
+              </Form>
+            ) : lobby.isStarred ? (
+              <span className="p-1 text-(--color-brand-red)" title="Starred lobby">
+                <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
+                </svg>
+              </span>
+            ) : null}
             <span
               className={cn(
                 "px-2 py-1 text-xs font-medium rounded-full",
@@ -195,7 +219,9 @@ export default function LobbyLayout() {
               {lobby.isPublished ? "Published" : "Draft"}
             </span>
           </div>
-          <p className="text-sm text-theme-muted mt-1">/{lobby.slug}</p>
+          <p className="text-sm text-theme-muted mt-1">
+            {lobby.slug}.{baseDomain}
+          </p>
         </div>
 
         {/* Action Buttons */}
@@ -235,38 +261,41 @@ export default function LobbyLayout() {
           </a>
 
           {/* Publish / Unpublish Button */}
-          <Form method="post">
-            {lobby.isPublished ? (
-              <>
-                <input type="hidden" name="intent" value="unpublish" />
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className={cn(
-                    "px-4 py-2 text-sm font-medium rounded-lg transition",
-                    "border border-yellow-500/30 text-yellow-500 hover:border-yellow-500/50 hover:bg-yellow-500/10",
-                    isSubmitting ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
-                  )}
-                >
-                  {isSubmitting ? "Saving..." : "Unpublish"}
-                </button>
-              </>
-            ) : (
-              <>
-                <input type="hidden" name="intent" value="publish" />
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className={cn(
-                    "px-4 py-2 text-sm font-medium rounded-lg transition btn-primary",
-                    isSubmitting ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
-                  )}
-                >
-                  {isSubmitting ? "Publishing..." : "Publish Lobby"}
-                </button>
-              </>
-            )}
-          </Form>
+          {canEditSettings && (
+            <Form method="post">
+              <input type="hidden" name="_csrf" value={csrfToken} />
+              {lobby.isPublished ? (
+                <>
+                  <input type="hidden" name="intent" value="unpublish" />
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className={cn(
+                      "px-4 py-2 text-sm font-medium rounded-lg transition",
+                      "border border-yellow-500/30 text-yellow-500 hover:border-yellow-500/50 hover:bg-yellow-500/10",
+                      isSubmitting ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
+                    )}
+                  >
+                    {isSubmitting ? "Saving..." : "Unpublish"}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <input type="hidden" name="intent" value="publish" />
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className={cn(
+                      "px-4 py-2 text-sm font-medium rounded-lg transition btn-primary",
+                      isSubmitting ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
+                    )}
+                  >
+                    {isSubmitting ? "Publishing..." : "Publish Lobby"}
+                  </button>
+                </>
+              )}
+            </Form>
+          )}
         </div>
       </div>
 
@@ -300,7 +329,7 @@ export interface LobbyContext {
     name: string;
     slug: string;
     title: string | null;
-    isDefault: boolean;
+    isStarred: boolean;
     isPublished: boolean;
   };
 }

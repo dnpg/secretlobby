@@ -8,6 +8,7 @@
     "dev": "react-router dev --host 0.0.0.0 --port 3002",
     "start": "react-router-serve ./build/server/index.js",
     "typecheck": "react-router typegen && tsc",
+    "test": "vitest run",
     "lint": "eslint app/",
     "db:generate": "echo 'Handled by @secretlobby/db'"
   },

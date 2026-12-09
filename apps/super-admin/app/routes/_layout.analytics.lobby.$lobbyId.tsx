@@ -1,5 +1,6 @@
 import { Link, useLoaderData } from "react-router";
 import type { Route } from "./+types/_layout.analytics.lobby.$lobbyId";
+import { requireAdminSession } from "~/lib/auth.server";
 import {
   getAnalyticsForPeriod,
   lastNDaysWindow,
@@ -14,7 +15,8 @@ export function meta({ data }: Route.MetaArgs) {
 
 const WINDOW_DAYS = 30;
 
-export async function loader({ params }: Route.LoaderArgs) {
+export async function loader({ params, request }: Route.LoaderArgs) {
+  await requireAdminSession(request);
   const lobbyId = params.lobbyId;
   const lobby = await prisma.lobby.findUnique({
     where: { id: lobbyId },

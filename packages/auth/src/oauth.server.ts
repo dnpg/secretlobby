@@ -1,6 +1,10 @@
 import { Google } from "arctic";
 import { prisma } from "@secretlobby/db";
 import type { AuthenticatedUser } from "./password.server.js";
+import {
+  provisionAccountWithDefaultLobby,
+  runSignupTransaction,
+} from "./account-provisioning.server.js";
 
 let google: Google | null = null;
 
@@ -67,26 +71,10 @@ export async function authenticateWithGoogle(
     // Create new user with account and default lobby
     const userName = googleUser.name || email.split("@")[0];
 
-    // Generate unique slug from email/name
-    const baseSlug = userName
-      .toLowerCase()
-      .replace(/[^a-z0-9\s-]/g, "")
-      .replace(/\s+/g, "-")
-      .replace(/-+/g, "-")
-      .trim();
-
-    let slug = /^[a-z]/.test(baseSlug) ? baseSlug : `account-${baseSlug}`;
-    let counter = 1;
-
-    // Ensure unique slug
-    while (await prisma.account.findUnique({ where: { slug } })) {
-      slug = `${baseSlug}-${counter}`;
-      counter++;
-    }
-
-    // Create user, account, and lobby in a transaction
-    const result = await prisma.$transaction(async (tx) => {
-      // Create user
+    // Create user, account, and default lobby atomically. The account and
+    // its default lobby share a globally unique subdomain slug; a lost slug
+    // race rolls everything back and retries (no orphan user rows).
+    const result = await runSignupTransaction(async (tx) => {
       const newUser = await tx.user.create({
         data: {
           email,
@@ -97,42 +85,10 @@ export async function authenticateWithGoogle(
         },
       });
 
-      // Create account
-      const account = await tx.account.create({
-        data: {
-          name: userName,
-          slug,
-          subscriptionTier: "FREE",
-        },
-      });
-
-      // Link user to account as OWNER
-      await tx.accountUser.create({
-        data: {
-          userId: newUser.id,
-          accountId: account.id,
-          role: "OWNER",
-          acceptedAt: new Date(),
-        },
-      });
-
-      // Create default lobby
-      const lobby = await tx.lobby.create({
-        data: {
-          accountId: account.id,
-          name: "Main Lobby",
-          slug: "main",
-          title: userName,
-          description: `Welcome to ${userName}`,
-          isDefault: true,
-          password: "", // No password initially
-        },
-      });
-
-      // Update account with default lobby reference
-      await tx.account.update({
-        where: { id: account.id },
-        data: { defaultLobbyId: lobby.id },
+      await provisionAccountWithDefaultLobby(tx, {
+        userId: newUser.id,
+        accountName: userName,
+        lobby: { password: "" }, // No password initially
       });
 
       return newUser;
@@ -169,63 +125,15 @@ export async function authenticateWithGoogle(
     if (user.accounts.length === 0) {
       const userName = googleUser.name || user.name || email.split("@")[0];
 
-      // Generate unique slug from email/name
-      const baseSlug = userName
-        .toLowerCase()
-        .replace(/[^a-z0-9\s-]/g, "")
-        .replace(/\s+/g, "-")
-        .replace(/-+/g, "-")
-        .trim();
-
-      let slug = /^[a-z]/.test(baseSlug) ? baseSlug : `account-${baseSlug}`;
-      let counter = 1;
-
-      // Ensure unique slug
-      while (await prisma.account.findUnique({ where: { slug } })) {
-        slug = `${baseSlug}-${counter}`;
-        counter++;
-      }
-
-      // Create account and lobby for existing user without accounts
-      await prisma.$transaction(async (tx) => {
-        // Create account
-        const account = await tx.account.create({
-          data: {
-            name: userName,
-            slug,
-            subscriptionTier: "FREE",
-          },
-        });
-
-        // Link user to account as OWNER
-        await tx.accountUser.create({
-          data: {
-            userId: user.id,
-            accountId: account.id,
-            role: "OWNER",
-            acceptedAt: new Date(),
-          },
-        });
-
-        // Create default lobby
-        const lobby = await tx.lobby.create({
-          data: {
-            accountId: account.id,
-            name: "Main Lobby",
-            slug: "main",
-            title: userName,
-            description: `Welcome to ${userName}`,
-            isDefault: true,
-            password: "", // No password initially
-          },
-        });
-
-        // Update account with default lobby reference
-        await tx.account.update({
-          where: { id: account.id },
-          data: { defaultLobbyId: lobby.id },
-        });
-      });
+      // Create account and default lobby for existing user without accounts
+      const userId = user.id;
+      await runSignupTransaction((tx) =>
+        provisionAccountWithDefaultLobby(tx, {
+          userId,
+          accountName: userName,
+          lobby: { password: "" }, // No password initially
+        }),
+      );
 
       // Fetch user with newly created account
       user = await prisma.user.findUnique({

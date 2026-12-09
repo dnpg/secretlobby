@@ -1,7 +1,10 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useRef, useState } from "react";
+import { useDropZone } from "./presetDrop";
 import { cn } from "@secretlobby/ui";
 import { useDroppable } from "@dnd-kit/core";
 import type { BlockContent, BlockType, Column } from "../state/types";
+import { getPresetById, PRESET_DRAG_MIME } from "../state/presets";
+import { usePageBuilder } from "../state/provider";
 import { BlockListSurface } from "./BlockListSurface";
 
 // Column Component (renders a single column placeholder).
@@ -10,6 +13,8 @@ import { BlockListSurface } from "./BlockListSurface";
 // shared with CardBlock so cards behave like mini-columns.
 export interface ColumnComponentProps {
   column: Column;
+  /** Owning section — the preset drop zone needs it to dispatch addBlock. */
+  sectionId: string;
   index: number;
   totalColumns: number;
   isParentSelected: boolean;
@@ -36,6 +41,7 @@ export interface ColumnComponentProps {
 
 export function ColumnComponent({
   column,
+  sectionId,
   index,
   totalColumns,
   isSelected,
@@ -58,6 +64,7 @@ export function ColumnComponent({
   const showColumnUi = isEditing && showLayoutEdit;
   const columnHidden = column.hidden === true;
   const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const { state, dispatch } = usePageBuilder();
 
   // Make column a drop target for blocks
   const { setNodeRef: setDroppableRef, isOver } = useDroppable({
@@ -74,6 +81,25 @@ export function ColumnComponent({
     },
     [setDroppableRef]
   );
+
+  // Drop target for the "Add" palette (state/presets.ts). This is a NATIVE
+  // HTML5 drag, not a dnd-kit one — the palette lives in the separate
+  // LeftRail component tree, outside this column's dnd-kit DndContext (see
+  // Canvas.tsx), so a dnd-kit drag can't cross that boundary without a much
+  // bigger restructure. Native dragover/drop events are a different browser
+  // mechanism dnd-kit's pointer sensors don't listen for, so the two never
+  // conflict.
+  // Passive drop zone: the canvas root owns dragover/drop and resolves which
+  // zone is nearest the pointer. Handling it here meant a column full of
+  // blocks was almost entirely covered by its own children — dragover fires on
+  // the deepest element, so unless the user hit the bare strip around the
+  // blocks, nothing happened. See canvas/presetDrop.tsx.
+  const { ref: presetDropRef, isActive: isPresetOver } = useDropZone({
+    id: `column:${column.id}`,
+    kind: "column",
+    sectionId,
+    columnId: column.id,
+  });
 
   if (columnHidden) return null;
 
@@ -97,13 +123,13 @@ export function ColumnComponent({
           : showColumnUi
             ? cn(
                 "border border-dashed",
-                isOver
+                isOver || isPresetOver
                   ? "border-indigo-400 bg-indigo-500/5"
                   : "border-theme hover:border-indigo-400/50"
               )
             : cn(
                 "border border-transparent",
-                isOver && "border-indigo-400 bg-indigo-500/5"
+                (isOver || isPresetOver) && "border-indigo-400 bg-indigo-500/5"
               )
       )}
       style={{

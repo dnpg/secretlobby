@@ -9,6 +9,7 @@
     "start": "react-router-serve ./build/server/index.js",
     "typecheck": "react-router typegen && tsc",
     "lint": "eslint app/",
+    "test": "vitest run",
     "db:generate": "echo 'Handled by @secretlobby/db'"
   },
   "dependencies": {
@@ -19,6 +20,7 @@
     "@react-router/node": "7.12.0",
     "@react-router/serve": "7.12.0",
     "@secretlobby/auth": "workspace:*",
+    "@secretlobby/data-table": "workspace:*",
     "@secretlobby/db": "workspace:*",
     "@secretlobby/email": "workspace:*",
     "@secretlobby/lobby-template": "workspace:*",
@@ -27,6 +29,7 @@
     "@secretlobby/storage": "workspace:*",
     "@secretlobby/theme": "workspace:*",
     "@secretlobby/ui": "workspace:*",
+    "@tanstack/react-table": "^8.21.3",
     "@tiptap/core": "^2.11.0",
     "@tiptap/extension-bubble-menu": "^2.11.0",
     "@tiptap/extension-link": "^2.11.0",

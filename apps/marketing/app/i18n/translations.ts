@@ -91,7 +91,7 @@ export const translations: Record<Locale, TranslationKeys> = {
   en: {
     meta: {
       title: "SecretLobby - Private Music Sharing for Artists",
-      description: "Share your unreleased music privately with record labels. Password-protected access to protect your work.",
+      description: "Share unreleased music privately with record labels. Secret Lobby gives artists password-protected lobbies to control who listens to every track.",
     },
     nav: {
       features: "Features",
@@ -213,7 +213,7 @@ export const translations: Record<Locale, TranslationKeys> = {
   es: {
     meta: {
       title: "SecretLobby - Comparte tu Música de Forma Privada",
-      description: "Comparte tu música inédita de forma privada con record labels. Acceso protegido por contraseña para proteger tu trabajo.",
+      description: "Comparte tu música inédita de forma privada con sellos discográficos. Secret Lobby te da lobbies protegidos por contraseña para decidir quién escucha cada tema.",
     },
     nav: {
       features: "Características",

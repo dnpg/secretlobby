@@ -4,6 +4,7 @@ import { prisma } from "@secretlobby/db";
 import { getPublicUrl } from "@secretlobby/storage";
 import { useState, useRef, useEffect } from "react";
 import { toast } from "sonner";
+import { requireAdminSession } from "~/lib/auth.server";
 
 interface FaviconConfig {
   sourceKey?: string;
@@ -56,7 +57,10 @@ function getGatewayStatus() {
   };
 }
 
-export async function loader({}: Route.LoaderArgs) {
+export async function loader({ request }: Route.LoaderArgs) {
+  await requireAdminSession(request);
+  const { getCsrfToken } = await import("@secretlobby/auth");
+
   // Get or create system settings
   let settings = await prisma.systemSettings.findUnique({
     where: { id: "default" },
@@ -69,6 +73,7 @@ export async function loader({}: Route.LoaderArgs) {
   }
 
   const gatewayStatus = getGatewayStatus();
+  const csrfToken = await getCsrfToken(request);
 
   // Parse favicon config from JSON
   const faviconConfig = getConfig(settings.faviconConfig);
@@ -107,10 +112,15 @@ export async function loader({}: Route.LoaderArgs) {
       display: faviconConfig.display,
     },
     gatewayStatus,
+    csrfToken,
   };
 }
 
 export async function action({ request }: Route.ActionArgs) {
+  await requireAdminSession(request);
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
+  await csrfProtect(request);
+
   const formData = await request.formData();
   const intent = formData.get("intent");
 
@@ -166,148 +176,6 @@ export async function action({ request }: Route.ActionArgs) {
     return { success: true, message: "Page builder settings updated" };
   }
 
-  if (intent === "encryptLobbyPasswords") {
-    const {
-      decryptLobbyPassword,
-      encryptLobbyPassword,
-      getActiveKeyId,
-      getEncryptedKeyId,
-      isEncryptedLobbyPassword,
-      verifyLobbyPassword,
-    } = await import("@secretlobby/auth/lobby-password");
-
-    let activeKeyId: string;
-    try {
-      activeKeyId = getActiveKeyId();
-    } catch (err) {
-      return {
-        success: false,
-        message: err instanceof Error ? err.message : "Encryption key not configured",
-      };
-    }
-
-    const lobbies = await prisma.lobby.findMany({
-      where: { password: { not: null } },
-      select: { id: true, name: true, password: true },
-    });
-
-    let encrypted = 0;
-    let rotated = 0;
-    let skipped = 0;
-    let failed = 0;
-    const errors: string[] = [];
-
-    for (const lobby of lobbies) {
-      const current = lobby.password ?? "";
-      if (!current) { skipped++; continue; }
-
-      // Already encrypted under the active key — verified and skipped.
-      const encKeyId = getEncryptedKeyId(current);
-      if (encKeyId === activeKeyId) {
-        skipped++;
-        continue;
-      }
-
-      try {
-        // Step 1: Get the original plaintext. For legacy plaintext values
-        // (no enc:v1: prefix) this returns the value as-is. For values
-        // encrypted under a different key, this decrypts them.
-        const plaintext = decryptLobbyPassword(current);
-
-        // Step 2: Encrypt under the active key — same function the
-        // console's updateLobbyPassword uses.
-        const next = encryptLobbyPassword(plaintext);
-
-        // Step 3: Verify the round-trip BEFORE writing. If the encrypted
-        // value can't be verified against the original plaintext, something
-        // is wrong — skip this lobby to avoid corruption.
-        if (!verifyLobbyPassword(plaintext, next)) {
-          failed++;
-          errors.push(`${lobby.name}: round-trip verification failed`);
-          continue;
-        }
-
-        // Step 4: Write only after verification passes.
-        await prisma.lobby.update({
-          where: { id: lobby.id },
-          data: { password: next },
-        });
-
-        if (isEncryptedLobbyPassword(current)) {
-          rotated++;
-        } else {
-          encrypted++;
-        }
-      } catch (err) {
-        failed++;
-        errors.push(`${lobby.name}: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
-
-    const summary = `${encrypted} encrypted, ${rotated} rotated, ${skipped} already current, ${failed} failed`;
-    if (errors.length > 0) {
-      return { success: false, message: `${summary}. Errors: ${errors.join("; ")}` };
-    }
-    return { success: true, message: summary };
-  }
-
-  if (intent === "migrateHls") {
-    const { getFile, generateHls } = await import("@secretlobby/storage");
-
-    const { getMediaFolder } = await import("@secretlobby/storage");
-
-    const tracks = await prisma.track.findMany({
-      where: { hlsReady: false },
-      include: {
-        media: { select: { key: true } },
-      },
-    });
-
-    if (tracks.length === 0) {
-      return { success: true, message: "All tracks are already HLS-ready" };
-    }
-
-    let success = 0;
-    let failed = 0;
-    const errors: string[] = [];
-
-    for (const track of tracks) {
-      const mediaKey = track.media?.key ?? track.filename;
-      try {
-        const file = await getFile(mediaKey);
-        if (!file) {
-          failed++;
-          errors.push(`${track.title}: file not found`);
-          continue;
-        }
-
-        const buffer = Buffer.from(file.body);
-        const mediaFolder = getMediaFolder(mediaKey);
-        const result = await generateHls(buffer, mediaFolder);
-
-        await prisma.track.update({
-          where: { id: track.id },
-          data: {
-            hlsReady: true,
-            waveformPeaks: result.waveformPeaks,
-            duration: result.duration > 0 ? result.duration : track.duration,
-          },
-        });
-
-        success++;
-      } catch (e) {
-        failed++;
-        errors.push(`${track.title}: ${e instanceof Error ? e.message : String(e)}`);
-      }
-    }
-
-    const summary = `${success} converted, ${failed} failed out of ${tracks.length} tracks`;
-    if (errors.length > 0) {
-      return { success: failed === 0, message: `${summary}. Errors: ${errors.slice(0, 5).join("; ")}` };
-    }
-    return { success: true, message: summary };
-  }
-
   if (intent === "updateFeedbackNotifications") {
     const feedbackNotificationEmail = formData.get("feedbackNotificationEmail") as string;
 
@@ -324,7 +192,7 @@ export async function action({ request }: Route.ActionArgs) {
   return { success: false, message: "Unknown action" };
 }
 
-function FaviconSection({ favicon }: { favicon: {
+function FaviconSection({ favicon, csrfToken }: { favicon: {
   sourceKey: string | null;
   sourceUrl: string | null;
   previewUrl: string | null;
@@ -334,7 +202,7 @@ function FaviconSection({ favicon }: { favicon: {
   themeColor: string;
   bgColor: string;
   display: string;
-} }) {
+}; csrfToken: string }) {
   const [uploading, setUploading] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [savingManifest, setSavingManifest] = useState(false);
@@ -360,6 +228,7 @@ function FaviconSection({ favicon }: { favicon: {
     try {
       const formData = new FormData();
       formData.append("file", file);
+      formData.append("_csrf", csrfToken);
 
       const response = await fetch("/api/favicon/generate", {
         method: "POST",
@@ -408,7 +277,7 @@ function FaviconSection({ favicon }: { favicon: {
       const response = await fetch("/api/favicon/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ intent: "generate" }),
+        body: JSON.stringify({ intent: "generate", _csrf: csrfToken }),
       });
 
       const result = await response.json();
@@ -445,6 +314,7 @@ function FaviconSection({ favicon }: { favicon: {
           themeColor,
           bgColor,
           display,
+          _csrf: csrfToken,
         }),
       });
 
@@ -672,7 +542,7 @@ function FaviconSection({ favicon }: { favicon: {
 }
 
 export default function SettingsPage() {
-  const { settings, favicon, gatewayStatus } = useLoaderData<typeof loader>();
+  const { settings, favicon, gatewayStatus, csrfToken } = useLoaderData<typeof loader>();
   const fetcher = useFetcher();
 
   const isSubmitting = fetcher.state === "submitting";
@@ -693,7 +563,7 @@ export default function SettingsPage() {
 
       <div className="space-y-8">
         {/* Favicon & Web Manifest */}
-        <FaviconSection favicon={favicon} />
+        <FaviconSection favicon={favicon} csrfToken={csrfToken} />
 
         {/* Payment Gateways */}
         <div className="card p-6">
@@ -705,6 +575,7 @@ export default function SettingsPage() {
 
           <fetcher.Form method="post">
             <input type="hidden" name="intent" value="updateGateways" />
+            <input type="hidden" name="_csrf" value={csrfToken} />
 
             <div className="space-y-4">
               {/* Stripe */}
@@ -837,6 +708,7 @@ export default function SettingsPage() {
 
           <fetcher.Form method="post">
             <input type="hidden" name="intent" value="updatePlatform" />
+            <input type="hidden" name="_csrf" value={csrfToken} />
 
             <div className="space-y-4">
               <div>
@@ -928,6 +800,7 @@ export default function SettingsPage() {
 
           <fetcher.Form method="post">
             <input type="hidden" name="intent" value="updatePageBuilder" />
+            <input type="hidden" name="_csrf" value={csrfToken} />
 
             <div className="space-y-4">
               <label className="flex items-start gap-2">
@@ -971,6 +844,7 @@ export default function SettingsPage() {
 
           <fetcher.Form method="post">
             <input type="hidden" name="intent" value="updateFeedbackNotifications" />
+            <input type="hidden" name="_csrf" value={csrfToken} />
 
             <div className="space-y-4">
               <div>
@@ -1000,52 +874,6 @@ export default function SettingsPage() {
               </button>
             </div>
           </fetcher.Form>
-        </div>
-
-        {/* Security & Maintenance */}
-        <div className="card p-6">
-          <h3 className="text-lg font-semibold mb-4">Security &amp; Maintenance</h3>
-
-          {/* Password encryption */}
-          <div className="mb-6">
-            <h4 className="text-md font-medium mb-2">Encrypt Lobby Passwords</h4>
-            <p className="text-theme-secondary text-sm mb-3">
-              Encrypt plaintext passwords at rest under the active AES-256-GCM key.
-              Already-encrypted passwords are skipped. Safe to run multiple times.
-            </p>
-            <fetcher.Form method="post">
-              <input type="hidden" name="intent" value="encryptLobbyPasswords" />
-              <button
-                type="submit"
-                disabled={isSubmitting}
-                className="cursor-pointer px-4 py-2 btn-primary rounded-lg transition disabled:opacity-50"
-              >
-                {isSubmitting ? "Encrypting..." : "Encrypt Lobby Passwords"}
-              </button>
-            </fetcher.Form>
-          </div>
-
-          <hr className="border-theme my-6" />
-
-          {/* HLS migration */}
-          <div>
-            <h4 className="text-md font-medium mb-2">Generate HLS Streams</h4>
-            <p className="text-theme-secondary text-sm mb-3">
-              Process tracks that are not yet HLS-ready. Downloads each track{"'"}s audio
-              from storage, generates HLS segments + waveform peaks, and marks
-              the track as ready. This may take a while for large libraries.
-            </p>
-            <fetcher.Form method="post">
-              <input type="hidden" name="intent" value="migrateHls" />
-              <button
-                type="submit"
-                disabled={isSubmitting}
-                className="cursor-pointer px-4 py-2 btn-primary rounded-lg transition disabled:opacity-50"
-              >
-                {isSubmitting ? "Processing tracks..." : "Generate HLS for Pending Tracks"}
-              </button>
-            </fetcher.Form>
-          </div>
         </div>
 
         {/* Environment Variables Reference */}

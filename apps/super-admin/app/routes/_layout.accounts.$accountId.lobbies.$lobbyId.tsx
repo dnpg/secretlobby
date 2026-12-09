@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Form, Link, useActionData, useLoaderData, useNavigation } from "react-router";
 import type { Route } from "./+types/_layout.accounts.$accountId.lobbies.$lobbyId";
 import { prisma } from "@secretlobby/db";
+import { requireAdminSession } from "~/lib/auth.server";
 import { decryptLobbyPassword } from "@secretlobby/auth/lobby-password";
 import { cn } from "@secretlobby/ui";
 import { toast } from "sonner";
@@ -12,6 +13,7 @@ export function meta({ data }: Route.MetaArgs) {
 }
 
 export async function loader({ params, request }: Route.LoaderArgs) {
+  await requireAdminSession(request);
   const { accountId, lobbyId } = params;
   if (!accountId || !lobbyId) {
     throw new Response("Missing params", { status: 400 });
@@ -84,6 +86,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
 }
 
 export async function action({ params, request }: Route.ActionArgs) {
+  await requireAdminSession(request);
   const { accountId, lobbyId } = params;
   if (!accountId || !lobbyId) {
     return { error: "Missing params" };
@@ -100,8 +103,10 @@ export async function action({ params, request }: Route.ActionArgs) {
     const accessPolicy = (formData.get("accessPolicy") as string) || "PUBLIC";
     if (
       accessPolicy !== "PUBLIC" &&
+      accessPolicy !== "EMAIL_REQUIRED" &&
       accessPolicy !== "INVITE_ONLY" &&
-      accessPolicy !== "DOMAIN_ALLOWLIST"
+      accessPolicy !== "DOMAIN_ALLOWLIST" &&
+      accessPolicy !== "REQUEST_ACCESS"
     ) {
       return { error: "Invalid access policy", intent };
     }
@@ -401,8 +406,10 @@ export default function LobbyConfig() {
               {(
                 [
                   { value: "PUBLIC", label: "Public" },
+                  { value: "EMAIL_REQUIRED", label: "Email required" },
                   { value: "INVITE_ONLY", label: "Invite only (LobbyUser list)" },
                   { value: "DOMAIN_ALLOWLIST", label: "Domain allowlist" },
+                  { value: "REQUEST_ACCESS", label: "Request access (visitor asks, admin approves)" },
                 ] as const
               ).map((opt) => (
                 <label key={opt.value} className="flex items-center gap-2 cursor-pointer">

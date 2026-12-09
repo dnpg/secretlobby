@@ -1,16 +1,23 @@
 import { Form, redirect, useActionData, useLoaderData, useNavigation } from "react-router";
 import type { Route } from "./+types/login";
-import { getSession, createSessionResponse, authenticateWithPassword, isGoogleConfigured, isAdmin } from "@secretlobby/auth";
+import { createSessionResponse, authenticateWithPassword, isGoogleConfigured } from "@secretlobby/auth";
+import { requireAdminSession } from "~/lib/auth.server";
 
 export function meta() {
   return [{ title: "Super Admin - Login" }];
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
-  const { session } = await getSession(request);
   const { getCsrfToken } = await import("@secretlobby/auth");
 
-  if (session.userId && isAdmin(session)) {
+  // Already signed in with a DB-verified staff session -> go to dashboard.
+  // (Uses the same check as the protected routes so a stale/revoked staff
+  // cookie can't bounce between "/" and "/login".)
+  const alreadyStaff = await requireAdminSession(request).then(
+    () => true,
+    () => false,
+  );
+  if (alreadyStaff) {
     throw redirect("/");
   }
 
@@ -22,36 +29,51 @@ export async function loader({ request }: Route.LoaderArgs) {
   };
 }
 
-/** Load SUPER_ADMIN_EMAIL and SUPER_ADMIN_PASSWORD from .env in cwd or parent dirs (no dotenv dep). */
-async function loadSuperAdminEnv() {
-  const path = await import("path");
-  const fs = await import("fs");
-  const cwd = process.cwd();
-  for (const dir of [cwd, path.join(cwd, ".."), path.join(cwd, "..", "..")]) {
-    const envPath = path.join(dir, ".env");
-    try {
-      const raw = fs.readFileSync(envPath, "utf8");
-      for (const line of raw.split("\n")) {
-        const m = line.match(/^SUPER_ADMIN_(EMAIL|PASSWORD)\s*=\s*(.*)$/);
-        if (m) {
-          const key = `SUPER_ADMIN_${m[1]}`;
-          const val = m[2].replace(/^["']|["']$/g, "").trim();
-          if (val && !process.env[key]) process.env[key] = val;
-        }
-      }
-    } catch {
-      // .env not found or unreadable
-    }
+/** Lower-cased, trimmed email; "" when unset. */
+function normalizeEmail(email: string | null | undefined): string {
+  return (email ?? "").trim().toLowerCase();
+}
+
+/**
+ * Bootstrap rule: a user without a Staff row is auto-provisioned as OWNER
+ * only when (a) the Staff table is empty (first-ever admin) AND (b) their
+ * email equals SUPER_ADMIN_EMAIL, read from process.env only. Everyone else
+ * (including the SUPER_ADMIN_EMAIL user once any Staff exists, e.g. after
+ * being removed by another owner) gets the normal "not authorized" error.
+ */
+async function maybeBootstrapFirstOwner(
+  prisma: typeof import("@secretlobby/db").prisma,
+  user: { id: string; email: string },
+) {
+  const configuredEmail = normalizeEmail(process.env.SUPER_ADMIN_EMAIL);
+  if (!configuredEmail || normalizeEmail(user.email) !== configuredEmail) {
+    return null;
   }
+  const totalStaff = await prisma.staff.count();
+  if (totalStaff !== 0) {
+    return null;
+  }
+  return prisma.staff.upsert({
+    where: { userId: user.id },
+    update: { role: "OWNER" },
+    create: { userId: user.id, role: "OWNER" },
+  });
 }
 
 export async function action({ request }: Route.ActionArgs) {
   const { csrfProtect } = await import("@secretlobby/auth/csrf");
-
-  await loadSuperAdminEnv();
+  const { checkRateLimit, createRateLimitResponse, RATE_LIMIT_CONFIGS, resetRateLimit } = await import(
+    "@secretlobby/auth/rate-limit"
+  );
 
   // Verify CSRF token (uses HMAC validation - no session needed)
   await csrfProtect(request);
+
+  // Check rate limit before processing
+  const rateLimitResult = await checkRateLimit(request, RATE_LIMIT_CONFIGS.LOGIN);
+  if (!rateLimitResult.allowed) {
+    return createRateLimitResponse(rateLimitResult);
+  }
 
   const formData = await request.formData();
   const email = formData.get("email");
@@ -82,33 +104,24 @@ export async function action({ request }: Route.ActionArgs) {
     },
   });
 
-  // Bootstrap: ensure this user has Staff so login succeeds
+  // Bootstrap the first OWNER (SUPER_ADMIN_EMAIL only, empty Staff table only).
   if (!staff) {
-    const totalStaff = await prisma.staff.count();
-    const configuredEmail = process.env.SUPER_ADMIN_EMAIL?.trim()?.toLowerCase();
-    const emailMatches = configuredEmail && user.email.toLowerCase() === configuredEmail;
-
-    // Allow when: (1) no Staff exist yet (first-ever admin), or (2) email matches SUPER_ADMIN_EMAIL
-    if (totalStaff === 0 || emailMatches) {
-      staff = await prisma.staff.upsert({
-        where: { userId: user.id },
-        update: { role: "OWNER" },
-        create: { userId: user.id, role: "OWNER" },
-      });
-    }
+    staff = await maybeBootstrapFirstOwner(prisma, user);
   }
 
   if (!staff) {
-    return {
-      error:
-        "This account does not have Super Admin access. Set SUPER_ADMIN_EMAIL and SUPER_ADMIN_PASSWORD in your .env, then run: pnpm db:create-super-admin",
-    };
+    return { error: "This account does not have Super Admin access." };
   }
+
+  // Reset rate limit on successful login
+  await resetRateLimit(request, RATE_LIMIT_CONFIGS.LOGIN);
 
   return createSessionResponse(
     {
+      // Super-admin access is granted by `staffRole` (re-verified against
+      // the Staff table on every request), never by `isAdmin` /
+      // `currentAccountRole`, which are console account roles.
       isAuthenticated: true,
-      isAdmin: true,
       userId: user.id,
       userEmail: user.email,
       userName: user.name || undefined,

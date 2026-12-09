@@ -13,30 +13,24 @@ const VIEWPORT_WIDTHS: Record<ViewportSize, number> = {
 };
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const { getSession, requireUserAuth, generateDesignerToken } = await import("@secretlobby/auth");
+  const { generateDesignerToken, getCsrfToken } = await import("@secretlobby/auth");
+  const { requireLobbyPermission } = await import("@secretlobby/auth/lobby-permissions");
   const { getLobbyById } = await import("~/models/queries/lobby.server");
   const { getAccountWithBasicInfo } = await import("~/models/queries/account.server");
 
-  const { session } = await getSession(request);
-  requireUserAuth(session);
-
-  const accountId = session.currentAccountId;
-  if (!accountId) {
-    throw redirect("/login");
-  }
-
-  const { lobbyId } = params;
-  if (!lobbyId) {
-    throw redirect("/lobbies");
-  }
+  const { lobby: lobbySummary } = await requireLobbyPermission(
+    request,
+    params.lobbyId,
+    "canEditDesign",
+  );
 
   // Fetch the lobby and account info
   const [lobby, account] = await Promise.all([
-    getLobbyById(lobbyId),
-    getAccountWithBasicInfo(accountId),
+    getLobbyById(lobbySummary.id),
+    getAccountWithBasicInfo(lobbySummary.accountId),
   ]);
 
-  if (!lobby || lobby.accountId !== accountId) {
+  if (!lobby) {
     throw redirect("/lobbies");
   }
 
@@ -44,15 +38,20 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     throw redirect("/login");
   }
 
+  const lobbyId = lobby.id;
+  const accountId = lobby.accountId;
+
   // Build lobby preview URL using account subdomain
   const baseDomain = process.env.CORE_DOMAIN || "secretlobby.co";
   const lobbyPort = process.env.LOBBY_PORT || "";
   const portSuffix = lobbyPort ? `:${lobbyPort}` : "";
-  const lobbyApiUrl = `http://${account.slug}.${baseDomain}${portSuffix}`;
+  const lobbyApiUrl = `http://${lobby.slug}.${baseDomain}${portSuffix}`;
 
   // Generate initial designer tokens for both pages
   const lobbyToken = generateDesignerToken(lobbyId, accountId, "lobby");
   const loginToken = generateDesignerToken(lobbyId, accountId, "login");
+
+  const csrfToken = await getCsrfToken(request);
 
   return {
     lobby: {
@@ -60,38 +59,28 @@ export async function loader({ request, params }: Route.LoaderArgs) {
       name: lobby.name,
       slug: lobby.slug,
       title: lobby.title,
-      isDefault: lobby.isDefault,
     },
     lobbyApiUrl,
     initialTokens: {
       lobby: lobbyToken,
       login: loginToken,
     },
+    csrfToken,
   };
 }
 
 export async function action({ request, params }: Route.ActionArgs) {
-  const { getSession, requireUserAuth, generateDesignerToken } = await import("@secretlobby/auth");
-  const { getLobbyById } = await import("~/models/queries/lobby.server");
+  const { generateDesignerToken } = await import("@secretlobby/auth");
+  const { requireLobbyPermission } = await import("@secretlobby/auth/lobby-permissions");
+  const { csrfProtect } = await import("@secretlobby/auth/csrf");
 
-  const { session } = await getSession(request);
-  requireUserAuth(session);
+  await csrfProtect(request);
 
-  const accountId = session.currentAccountId;
-  if (!accountId) {
-    return { error: "Not authenticated" };
-  }
-
-  const { lobbyId } = params;
-  if (!lobbyId) {
-    return { error: "Lobby ID required" };
-  }
-
-  // Verify lobby belongs to account
-  const lobby = await getLobbyById(lobbyId);
-  if (!lobby || lobby.accountId !== accountId) {
-    return { error: "Lobby not found" };
-  }
+  const { lobby } = await requireLobbyPermission(
+    request,
+    params.lobbyId,
+    "canEditDesign",
+  );
 
   const formData = await request.formData();
   const page = formData.get("page") as "lobby" | "login";
@@ -101,7 +90,7 @@ export async function action({ request, params }: Route.ActionArgs) {
   }
 
   // Generate fresh designer token
-  const token = generateDesignerToken(lobbyId, accountId, page);
+  const token = generateDesignerToken(lobby.id, lobby.accountId, page);
 
   return { token, page };
 }
@@ -156,7 +145,7 @@ function ChevronDownIcon() {
 }
 
 export default function DesignerPage() {
-  const { lobby, lobbyApiUrl, initialTokens } = useLoaderData<typeof loader>();
+  const { lobby, lobbyApiUrl, initialTokens, csrfToken } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
 
   const [viewport, setViewport] = useState<ViewportSize>("desktop");
@@ -200,12 +189,12 @@ export default function DesignerPage() {
     setPage(newPage);
     setIsPageDropdownOpen(false);
     // Request fresh token for the new page
-    fetcher.submit({ page: newPage }, { method: "post" });
+    fetcher.submit({ _csrf: csrfToken, page: newPage }, { method: "post" });
   };
 
   // Refresh iframe with fresh token
   const handleRefresh = () => {
-    fetcher.submit({ page }, { method: "post" });
+    fetcher.submit({ _csrf: csrfToken, page }, { method: "post" });
     // Force iframe reload after token is updated
     if (iframeRef.current) {
       iframeRef.current.src = iframeRef.current.src;

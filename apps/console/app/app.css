@@ -1,5 +1,11 @@
 @import "tailwindcss";
+@import "../../../packages/data-table/src/data-table.css";
 @source "../../../packages/ui/src/**/*.{ts,tsx}";
+/* Also scan @secretlobby/data-table — DataTable and its toolbar/pagination
+   carry their own utility classes and Tailwind's scanner does not follow
+   imports into workspace packages. This @source MUST exist in every app
+   that renders a DataTable. */
+@source "../../../packages/data-table/src/**/*.{ts,tsx}";
 /* Also scan @secretlobby/lobby-template — every per-block *View, SectionView,
    ColumnView, PlayerView etc. lives here, and Tailwind needs to see those
    files to emit the classes used inside them. Same @source MUST exist in
@@ -247,6 +253,12 @@ textarea:focus-visible {
 /* Dark theme (default) */
 :root,
 [data-theme="dark"] {
+  /* Tell the browser which palette to style native UI with. Without this the
+     UA renders form controls for light mode, so an <input> that sets a dark
+     background but no text colour gets BLACK default text and the value is
+     invisible. It also fixes scrollbars, date/time pickers, the autofill
+     highlight and spinner arrows, none of which CSS can reach. */
+  color-scheme: dark;
   --color-bg-primary: #0a0a0a;
   --color-bg-secondary: #0f0f0f;
   --color-bg-tertiary: #1a1a1a;
@@ -271,6 +283,7 @@ textarea:focus-visible {
 
 /* Light theme */
 [data-theme="light"] {
+  color-scheme: light;
   --color-bg-primary: #fafafa;
   --color-bg-secondary: #ffffff;
   --color-bg-tertiary: #f4f4f5;
@@ -382,6 +395,50 @@ textarea:focus-visible {
   background-color: var(--color-bg-card);
   border: 1px solid var(--color-border);
   border-radius: 0.75rem;
+}
+
+/* Form controls inherit the app's font and text colour. Every input in this
+   codebase sets a themed background via utility classes but most do not set a
+   colour, and the UA default (`fieldtext`) is not inherited — that combination
+   is what made fields render as invisible black-on-dark text. */
+input,
+textarea,
+select {
+  color: var(--color-text-primary);
+  font: inherit;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--color-text-muted);
+}
+
+/* The `.input` class. 13 controls across the app already reference it
+   (`className="input w-full"` etc.) but it was never defined anywhere, so those
+   fields rendered as unstyled browser default boxes inside the themed chrome.
+   Defining it here fixes every one of them at once and gives the app the shared
+   field style those call sites were clearly reaching for. Plain class rather
+   than @utility so it composes with the Tailwind utilities already alongside it. */
+.input {
+  width: 100%;
+  padding: 0.5rem 1rem;
+  border-radius: 0.5rem;
+  background-color: var(--color-bg-tertiary);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-primary);
+  transition: all 0.15s ease;
+}
+.input:focus {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-accent-muted);
+  outline: none;
+}
+.input::placeholder {
+  color: var(--color-text-muted);
+}
+.input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 /* Input styling */
