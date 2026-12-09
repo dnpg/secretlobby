@@ -400,11 +400,16 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   const lobbyAccess = await prismaForAccess.lobby.findUnique({
     where: { id: lobbyId },
     select: {
+      accessPolicy: true,
       identityEmail: true,
       identityGoogle: true,
       passwordRequired: true,
     },
   });
+  // Preview what the visitor will actually see: PUBLIC ignores identity
+  // flags, so a stale identityEmail must not preview an email wall.
+  const { effectiveLobbyIdentity } = await import("@secretlobby/auth/lobby-access");
+  const accessIdentity = lobbyAccess ? effectiveLobbyIdentity(lobbyAccess) : null;
 
   return {
     lobby: {
@@ -421,8 +426,8 @@ export async function loader({ request, params }: Route.LoaderArgs) {
       // see LoginPagePreview. The schema enforces booleans (not nullable)
       // so the fallback only kicks in for legacy lobbies that haven't
       // been hit by the migration yet.
-      identityEmail: lobbyAccess?.identityEmail ?? false,
-      identityGoogle: lobbyAccess?.identityGoogle ?? false,
+      identityEmail: accessIdentity?.identityEmail ?? false,
+      identityGoogle: accessIdentity?.identityGoogle ?? false,
       passwordRequired: lobbyAccess?.passwordRequired ?? false,
     },
     lobbyOrigin,

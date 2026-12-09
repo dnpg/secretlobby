@@ -39,9 +39,17 @@ vi.mock("@secretlobby/auth", () => ({
     const role = session?.currentAccountRole;
     return role === "OWNER" || role === "ADMIN";
   }),
+  // Used by the real `requireAdminSession` (app/lib/auth.server.ts).
+  isStaff: vi.fn((session: Record<string, unknown>) => {
+    return session?.staffRole === "OWNER" || session?.staffRole === "ADMIN";
+  }),
+  configureSessionCookie: vi.fn(),
 }));
 
 const prismaMock = {
+  staff: {
+    findUnique: vi.fn(async () => null),
+  },
   subscriptionPlan: {
     create: vi.fn(),
     update: vi.fn(),

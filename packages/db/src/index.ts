@@ -6,6 +6,8 @@ export {
   RESERVED_SUBDOMAINS,
   SUBDOMAIN_RE,
   checkSubdomainAvailable,
+  slugifyHandle,
+  findAvailableSubdomain,
   type SubdomainCheck,
 } from "./subdomain.js";
 

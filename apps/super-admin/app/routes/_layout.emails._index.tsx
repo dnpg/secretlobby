@@ -1,16 +1,15 @@
 import { useLoaderData, Link } from "react-router";
 import type { Route } from "./+types/_layout.emails._index";
+import { requireAdminSession } from "~/lib/auth.server";
 
 export function meta() {
   return [{ title: "Notification Emails - Super Admin" }];
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
-  const { getSession, requireAdminRole } = await import("@secretlobby/auth");
   const { prisma } = await import("@secretlobby/db");
 
-  const { session } = await getSession(request);
-  requireAdminRole(session);
+  const session = await requireAdminSession(request);
 
   const [elements, templates] = await Promise.all([
     prisma.emailHtmlElement.findMany({ orderBy: { key: "asc" } }),

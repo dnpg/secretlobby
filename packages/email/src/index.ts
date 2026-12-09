@@ -1,4 +1,5 @@
 export { getResendClient } from "./client.js";
+export { escapeHtml } from "./escape.js";
 export { sendMail, type SendMailParams } from "./transport.js";
 export { sendPasswordResetEmail } from "./password-reset.js";
 export { sendEmailVerification } from "./email-verification.js";

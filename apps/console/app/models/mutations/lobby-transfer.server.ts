@@ -121,7 +121,10 @@ export type AcceptTransferResult =
  *      — refuse if the destination account is already at its plan's lobby
  *      cap. This is the plan-gating check the task calls out; it runs
  *      first, before any row changes.
- *   4. Move Lobby.accountId to targetAccountId.
+ *   4. Move Lobby.accountId to targetAccountId and fix up default-lobby
+ *      markers on both sides: the lobby becomes the destination's default
+ *      only if it has none; if it was the source's default, another source
+ *      lobby is promoted (or defaultLobbyId is cleared when none remain).
  *   5. Move the lobby's Domain rows (Domain.accountId) to targetAccountId
  *      — domains are account-scoped and must follow the lobby.
  *   6. Delete the lobby's LobbyTeamMember and LobbyTeamInvite rows. Both
@@ -147,7 +150,7 @@ export async function acceptLobbyTransfer(
     const transfer = await tx.lobbyTransfer.findUnique({
       where: { token },
       include: {
-        lobby: { select: { id: true, name: true } },
+        lobby: { select: { id: true, name: true, isDefault: true } },
         requestedBy: { select: { email: true } },
       },
     });
@@ -181,7 +184,70 @@ export async function acceptLobbyTransfer(
     const fromAccountId = transfer.fromAccountId;
     const lobbyId = transfer.lobbyId;
 
-    await tx.lobby.update({ where: { id: lobbyId }, data: { accountId: targetAccountId } });
+    // Default-lobby bookkeeping. Moving the row alone left `isDefault = true`
+    // and the old account's `defaultLobbyId` pointing at it: the new account
+    // ended up with two defaults (arbitrary pick everywhere that resolves "the
+    // default lobby") and the old account pointed at a lobby it no longer
+    // owns. Both sides are fixed up here, inside the same transaction.
+    //
+    // Transferring an account's only (or default) lobby is deliberately NOT
+    // blocked: handing a finished lobby to a client is the agency use case
+    // transfers exist for. The old account is simply left with another lobby
+    // as its default, or no default at all if it has none left.
+    const [fromAccount, targetAccount] = await Promise.all([
+      tx.account.findUnique({ where: { id: fromAccountId }, select: { defaultLobbyId: true } }),
+      tx.account.findUnique({ where: { id: targetAccountId }, select: { defaultLobbyId: true } }),
+    ]);
+
+    // The destination keeps its existing default, if it has one; otherwise
+    // the incoming lobby becomes its default.
+    const targetDefault = await tx.lobby.findFirst({
+      where: { accountId: targetAccountId, isDefault: true },
+      select: { id: true },
+    });
+    // A same-account "transfer" (owner accepting into the account it came
+    // from) changes nothing, so leave the default markers exactly as they are.
+    const sameAccount = fromAccountId === targetAccountId;
+    const becomesTargetDefault = sameAccount
+      ? transfer.lobby.isDefault
+      : !targetDefault && !targetAccount?.defaultLobbyId;
+
+    await tx.lobby.update({
+      where: { id: lobbyId },
+      data: { accountId: targetAccountId, isDefault: becomesTargetDefault },
+    });
+    if (becomesTargetDefault && !sameAccount) {
+      await tx.account.update({
+        where: { id: targetAccountId },
+        data: { defaultLobbyId: lobbyId },
+      });
+    }
+
+    // The source account loses its default if this lobby was it (by either
+    // marker). Promote another of its lobbies (one already flagged default
+    // if the data has one, else the oldest), or clear the pointer.
+    const wasSourceDefault =
+      !sameAccount &&
+      (transfer.lobby.isDefault || fromAccount?.defaultLobbyId === lobbyId);
+    if (wasSourceDefault) {
+      const replacement = await tx.lobby.findFirst({
+        where: { accountId: fromAccountId, id: { not: lobbyId } },
+        orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+        select: { id: true },
+      });
+      if (replacement) {
+        await tx.lobby.updateMany({
+          where: { accountId: fromAccountId, isDefault: true, id: { not: replacement.id } },
+          data: { isDefault: false },
+        });
+        await tx.lobby.update({ where: { id: replacement.id }, data: { isDefault: true } });
+      }
+      await tx.account.update({
+        where: { id: fromAccountId },
+        data: { defaultLobbyId: replacement?.id ?? null },
+      });
+    }
+
     await tx.domain.updateMany({ where: { lobbyId }, data: { accountId: targetAccountId } });
     await tx.lobbyTeamMember.deleteMany({ where: { lobbyId } });
     await tx.lobbyTeamInvite.deleteMany({ where: { lobbyId } });

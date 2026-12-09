@@ -7,4 +7,6 @@ export default [
   // Legal pages
   route("privacy", "routes/privacy.tsx"),
   route("terms", "routes/terms.tsx"),
+  // SEO
+  route("sitemap.xml", "routes/sitemap[.]xml.ts"),
 ] satisfies RouteConfig;

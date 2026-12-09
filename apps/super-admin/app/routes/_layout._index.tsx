@@ -1,5 +1,6 @@
 import { useLoaderData } from "react-router";
 import type { Route } from "./+types/_layout._index";
+import { requireAdminSession } from "~/lib/auth.server";
 import { prisma } from "@secretlobby/db";
 
 export function meta() {
@@ -7,6 +8,7 @@ export function meta() {
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
+  await requireAdminSession(request);
   // Get stats
   const [accountCount, userCount, domainCount, planCount, subscriptionCount] = await Promise.all([
     prisma.account.count(),

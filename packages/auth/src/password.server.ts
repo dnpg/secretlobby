@@ -1,5 +1,5 @@
 import bcrypt from "bcryptjs";
-import { prisma, type User } from "@secretlobby/db";
+import { prisma, type User, type Prisma } from "@secretlobby/db";
 import { sendVerificationEmail } from "./verification.server.js";
 
 const SALT_ROUNDS = 12;
@@ -118,6 +118,8 @@ export interface CreateUserOptions {
   name?: string | null;
   firstName?: string | null;
   lastName?: string | null;
+  /** Write through this transaction client instead of the global `prisma`. */
+  db?: Prisma.TransactionClient;
 }
 
 export async function createUser(
@@ -131,7 +133,7 @@ export async function createUser(
   const lastName = opts?.lastName?.trim() || null;
   const displayName = opts?.name?.trim() || firstName || null;
 
-  return prisma.user.create({
+  return (opts?.db ?? prisma).user.create({
     data: {
       email: email.toLowerCase(),
       passwordHash,

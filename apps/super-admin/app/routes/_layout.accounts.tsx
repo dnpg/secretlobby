@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useLoaderData, Link } from "react-router";
 import type { Route } from "./+types/_layout.accounts";
+import { requireAdminSession } from "~/lib/auth.server";
 import { prisma } from "@secretlobby/db";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
@@ -19,6 +20,7 @@ export function meta() {
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
+  await requireAdminSession(request);
   const url = new URL(request.url);
   const baseDomain = process.env.CORE_DOMAIN || "secretlobby.co";
   const consoleDomain = process.env.CONSOLE_DOMAIN || `console.${baseDomain}`;

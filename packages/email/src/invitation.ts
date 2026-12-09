@@ -1,4 +1,5 @@
 import { sendMail } from "./transport.js";
+import { escapeHtml } from "./escape.js";
 
 interface SendInvitationEmailParams {
   to: string;
@@ -20,7 +21,8 @@ export async function sendInvitationEmail({
   html: htmlOverride,
 }: SendInvitationEmailParams) {
   const from = process.env.EMAIL_FROM || "SecretLobby <noreply@secretlobby.co>";
-  const displayName = userName || "there";
+  const displayName = escapeHtml(userName || "there");
+  const inviteUrlHtml = escapeHtml(inviteUrl);
 
   const subject =
     subjectOverride ??
@@ -31,11 +33,11 @@ export async function sendInvitationEmail({
         <p style="color: #4a4a6a; line-height: 1.6;">Hi ${displayName},</p>
         <p style="color: #4a4a6a; line-height: 1.6;">You've been invited to join SecretLobby - the private music sharing platform for artists. Create your own password-protected lobby and share your unreleased tracks with your fans.</p>
         <div style="text-align: center; margin: 32px 0;">
-          <a href="${inviteUrl}" style="display: inline-block; background-color: #2563eb; color: white; padding: 12px 32px; border-radius: 8px; text-decoration: none; font-weight: 600;">Create Your Account</a>
+          <a href="${inviteUrlHtml}" style="display: inline-block; background-color: #2563eb; color: white; padding: 12px 32px; border-radius: 8px; text-decoration: none; font-weight: 600;">Create Your Account</a>
         </div>
-        <p style="color: #4a4a6a; line-height: 1.6; font-size: 14px;">This invitation link will expire in ${expiresInDays} days and can only be used once.</p>
+        <p style="color: #4a4a6a; line-height: 1.6; font-size: 14px;">This invitation link will expire in ${escapeHtml(expiresInDays)} days and can only be used once.</p>
         <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 32px 0;" />
-        <p style="color: #9ca3af; font-size: 12px;">If the button doesn't work, copy and paste this link into your browser:<br /><a href="${inviteUrl}" style="color: #2563eb;">${inviteUrl}</a></p>
+        <p style="color: #9ca3af; font-size: 12px;">If the button doesn't work, copy and paste this link into your browser:<br /><a href="${inviteUrlHtml}" style="color: #2563eb;">${inviteUrlHtml}</a></p>
       </div>
     `;
   const html = htmlOverride ?? defaultHtml;

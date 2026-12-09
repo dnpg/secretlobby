@@ -1,12 +1,14 @@
 import { useLoaderData } from "react-router";
 import type { Route } from "./+types/_layout.accounts.$accountId.users";
+import { requireAdminSession } from "~/lib/auth.server";
 import { prisma } from "@secretlobby/db";
 
 export function meta() {
   return [{ title: "Account Users - Super Admin" }];
 }
 
-export async function loader({ params }: Route.LoaderArgs) {
+export async function loader({ params, request }: Route.LoaderArgs) {
+  await requireAdminSession(request);
   const { accountId } = params;
 
   const accountUsers = await prisma.accountUser.findMany({

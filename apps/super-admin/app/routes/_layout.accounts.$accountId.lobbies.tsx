@@ -1,5 +1,6 @@
 import { Link, useLoaderData } from "react-router";
 import type { Route } from "./+types/_layout.accounts.$accountId.lobbies";
+import { requireAdminSession } from "~/lib/auth.server";
 import { prisma } from "@secretlobby/db";
 
 export function meta() {
@@ -7,6 +8,7 @@ export function meta() {
 }
 
 export async function loader({ params, request }: Route.LoaderArgs) {
+  await requireAdminSession(request);
   const { accountId } = params;
 
   // Explicit select: `include` returns every Lobby scalar, and this payload is

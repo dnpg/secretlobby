@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useLoaderData, Form, useActionData, useNavigation } from "react-router";
 import type { Route } from "./+types/_layout.interested";
+import { requireAdminSession } from "~/lib/auth.server";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   DataTable,
@@ -13,13 +14,11 @@ export function meta() {
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
-  const { getSession, requireAdminRole } = await import("@secretlobby/auth");
   const { getInterestedWithPagination, getInvitationStats } = await import(
     "~/models/invitations/queries.server"
   );
 
-  const { session } = await getSession(request);
-  requireAdminRole(session);
+  const session = await requireAdminSession(request);
 
   const url = new URL(request.url);
   const FILTERS = ["all", "not-invited", "invited", "converted"] as const;
@@ -50,12 +49,10 @@ export async function loader({ request }: Route.LoaderArgs) {
 }
 
 export async function action({ request }: Route.ActionArgs) {
-  const { getSession, requireAdminRole } = await import("@secretlobby/auth");
   const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { createInvitation } = await import("~/models/invitations/mutations.server");
 
-  const { session } = await getSession(request);
-  requireAdminRole(session);
+  const session = await requireAdminSession(request);
   await csrfProtect(request);
 
   const formData = await request.formData();

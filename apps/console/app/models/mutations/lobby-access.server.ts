@@ -64,15 +64,24 @@ export async function updateLobbyAccessSettings(
   // EMAIL_REQUIRED *is* email identity — that's why it's exempt from the
   // identity check above. Persist the flag to match, so the login page and the
   // magic-link handler don't disagree about whether email sign-in is on.
-  const identityEmail =
-    input.accessPolicy === "EMAIL_REQUIRED" ? true : input.identityEmail;
+  //
+  // PUBLIC means no sign-in, so it clears both identity flags. Without this,
+  // "Email required" -> "Public" left identityEmail = true behind and the
+  // lobby kept showing the email wall.
+  const isPublic = input.accessPolicy === "PUBLIC";
+  const identityEmail = isPublic
+    ? false
+    : input.accessPolicy === "EMAIL_REQUIRED"
+      ? true
+      : input.identityEmail;
+  const identityGoogle = isPublic ? false : input.identityGoogle;
 
   await prisma.lobby.update({
     where: { id: lobbyId },
     data: {
       accessPolicy: input.accessPolicy,
       identityEmail,
-      identityGoogle: input.identityGoogle,
+      identityGoogle,
       passwordRequired: input.passwordRequired,
       allowedDomains: normalizedDomains,
     },

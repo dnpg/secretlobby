@@ -46,6 +46,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     invites,
     currentUserId: session.userId,
     canManageOwners: permissions.isOwner,
+    canManageRoles: permissions.isAccountAdmin,
     csrfToken,
   };
 }
@@ -66,6 +67,10 @@ export async function action({ request, params }: Route.ActionArgs) {
     setTeamMemberOwner,
   } = await import("~/models/mutations/team.server");
   const { createLogger, formatError } = await import("@secretlobby/logger/server");
+  const { canManageTeamRoles, roleExceedsActor, checkMemberRoleChange } = await import(
+    "~/lib/team-authz"
+  );
+  const { prisma } = await import("@secretlobby/db");
 
   const logger = createLogger({ service: "console:team" });
 
@@ -84,6 +89,23 @@ export async function action({ request, params }: Route.ActionArgs) {
 
   const formData = await request.formData();
   const intent = formData.get("intent");
+
+  // TeamRole rows are account-wide, so editing them needs account-level
+  // authority, not just canManageTeam on this one lobby.
+  if (
+    (intent === "create-role" || intent === "update-role" || intent === "delete-role") &&
+    !canManageTeamRoles(permissions)
+  ) {
+    return { error: "Only an account owner or admin can create, edit or delete roles" };
+  }
+
+  const rolePermissionSelect = {
+    canViewLobby: true,
+    canEditDesign: true,
+    canEditSettings: true,
+    canManageTeam: true,
+    canManageContent: true,
+  } as const;
 
   const authUrl = process.env.AUTH_URL || "http://localhost:3001";
 
@@ -151,6 +173,15 @@ export async function action({ request, params }: Route.ActionArgs) {
         const isOwner = permissions.isOwner && formData.get("isOwner") === "on";
         if (!email) return { error: "Email is required" };
         if (!roleId) return { error: "Please select a role" };
+
+        const inviteRole = await prisma.teamRole.findFirst({
+          where: { id: roleId, accountId },
+          select: rolePermissionSelect,
+        });
+        if (!inviteRole) return { error: "Selected role not found" };
+        if (roleExceedsActor(inviteRole, permissions)) {
+          return { error: "You can't assign a role with permissions you don't have" };
+        }
 
         const result = await inviteTeamMember({
           lobbyId: lobby.id,
@@ -226,6 +257,34 @@ export async function action({ request, params }: Route.ActionArgs) {
         const memberId = formData.get("memberId") as string;
         const roleId = formData.get("roleId") as string;
         if (!memberId || !roleId) return { error: "Missing member or role" };
+
+        const [targetMember, newRole] = await Promise.all([
+          prisma.lobbyTeamMember.findFirst({
+            where: { id: memberId, lobbyId: lobby.id },
+            select: { userId: true, role: { select: rolePermissionSelect } },
+          }),
+          prisma.teamRole.findFirst({
+            where: { id: roleId, accountId },
+            select: rolePermissionSelect,
+          }),
+        ]);
+        if (!targetMember) return { error: "Team member not found" };
+        if (!newRole) return { error: "Selected role not found" };
+        const denial = checkMemberRoleChange({
+          actorUserId: userId,
+          actor: permissions,
+          targetUserId: targetMember.userId,
+          targetCurrentRole: targetMember.role,
+          newRole,
+        });
+        if (denial === "self") return { error: "You can't change your own role" };
+        if (denial === "new_role_exceeds_actor") {
+          return { error: "You can't assign a role with permissions you don't have" };
+        }
+        if (denial === "current_role_exceeds_actor") {
+          return { error: "You can't change the role of someone with permissions you don't have" };
+        }
+
         const result = await updateTeamMemberRole(memberId, roleId, lobby.id, accountId);
         if (!result.ok) {
           if (result.error === "role_not_found") return { error: "Selected role not found" };
@@ -249,7 +308,6 @@ export async function action({ request, params }: Route.ActionArgs) {
       case "remove-member": {
         const memberId = formData.get("memberId") as string;
         if (!memberId) return { error: "Member ID required" };
-        const { prisma } = await import("@secretlobby/db");
         const target = await prisma.lobbyTeamMember.findFirst({
           where: { id: memberId, lobbyId: lobby.id },
           select: { isOwner: true },
@@ -274,7 +332,7 @@ export async function action({ request, params }: Route.ActionArgs) {
 interface MemberRow {
   id: string;
   isOwner: boolean;
-  user: { name: string | null; firstName: string | null; email: string };
+  user: { id: string; name: string | null; firstName: string | null; email: string };
   role: { id: string; name: string };
   addedBy: { name: string | null; email: string } | null;
   addedAt: Date | string;
@@ -295,11 +353,14 @@ function MemberActionsCell({
   roles,
   csrfToken,
   canManageOwners,
+  isSelf,
 }: {
   member: MemberRow;
   roles: { id: string; name: string }[];
   csrfToken: string;
   canManageOwners: boolean;
+  /** Your own row — the server refuses self role changes, so hide the control. */
+  isSelf: boolean;
 }) {
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
@@ -359,13 +420,15 @@ function MemberActionsCell({
               </button>
             </Form>
           )}
-          <button
-            type="button"
-            onClick={() => setEditingRole(true)}
-            className="px-2 py-1 text-xs btn-secondary rounded transition cursor-pointer"
-          >
-            Change Role
-          </button>
+          {!isSelf && (
+            <button
+              type="button"
+              onClick={() => setEditingRole(true)}
+              className="px-2 py-1 text-xs btn-secondary rounded transition cursor-pointer"
+            >
+              Change Role
+            </button>
+          )}
           <Form method="post">
             <input type="hidden" name="_csrf" value={csrfToken} />
             <input type="hidden" name="intent" value="remove-member" />
@@ -430,7 +493,8 @@ function InviteRowActions({ invite, csrfToken }: { invite: InviteRow; csrfToken:
 }
 
 export default function LobbyTeamPage() {
-  const { lobby, roles, members, invites, csrfToken, canManageOwners } = useLoaderData<typeof loader>();
+  const { lobby, roles, members, invites, csrfToken, canManageOwners, canManageRoles, currentUserId } =
+    useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isSubmitting = navigation.state === "submitting";
@@ -509,11 +573,12 @@ export default function LobbyTeamPage() {
             roles={roles.map((r) => ({ id: r.id, name: r.name }))}
             csrfToken={csrfToken}
             canManageOwners={canManageOwners}
+            isSelf={row.original.user.id === currentUserId}
           />
         ),
       },
     ],
-    [roles, csrfToken, canManageOwners],
+    [roles, csrfToken, canManageOwners, currentUserId],
   );
 
   return (
@@ -527,16 +592,18 @@ export default function LobbyTeamPage() {
               Define roles with specific permissions for this account.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => { setShowCreateRole(!showCreateRole); setEditingRoleId(null); }}
-            className="px-4 py-2 text-sm font-medium rounded-lg btn-primary transition cursor-pointer"
-          >
-            Create Role
-          </button>
+          {canManageRoles && (
+            <button
+              type="button"
+              onClick={() => { setShowCreateRole(!showCreateRole); setEditingRoleId(null); }}
+              className="px-4 py-2 text-sm font-medium rounded-lg btn-primary transition cursor-pointer"
+            >
+              Create Role
+            </button>
+          )}
         </div>
 
-        {showCreateRole && (
+        {canManageRoles && showCreateRole && (
           <div className="card p-5 mb-4">
             <RoleForm
               intent="create-role"
@@ -555,7 +622,7 @@ export default function LobbyTeamPage() {
           <div className="space-y-3">
             {roles.map((role) => (
               <div key={role.id} className="card p-5">
-                {editingRoleId === role.id ? (
+                {canManageRoles && editingRoleId === role.id ? (
                   <RoleForm
                     intent="update-role"
                     roleId={role.id}
@@ -596,6 +663,7 @@ export default function LobbyTeamPage() {
                         ))}
                       </div>
                     </div>
+                    {canManageRoles && (
                     <div className="flex items-center gap-2 flex-shrink-0">
                       <button
                         type="button"
@@ -623,6 +691,7 @@ export default function LobbyTeamPage() {
                         </button>
                       </Form>
                     </div>
+                    )}
                   </div>
                 )}
               </div>

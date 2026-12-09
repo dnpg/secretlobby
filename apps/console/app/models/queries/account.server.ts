@@ -63,12 +63,6 @@ export async function getAccountWithDomains(accountId: string) {
   });
 }
 
-export async function getAccountBySlug(slug: string) {
-  return prisma.account.findUnique({
-    where: { slug },
-  });
-}
-
 export async function getAccountSettings(accountId: string) {
   const account = await prisma.account.findUnique({
     where: { id: accountId },

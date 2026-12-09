@@ -35,14 +35,10 @@ function getAccessExplanation(
 ): string {
   const both = email && google;
 
+  // Public never signs anyone in: identity flags are cleared on save and
+  // ignored by the lobby, so there's no "optional sign-in" variant.
   if (policy === "PUBLIC") {
-    if (!email && !google)
-      return "Anyone can visit your lobby without signing in.";
-    if (both)
-      return "Anyone can visit. Visitors can sign in with email or Google to be remembered.";
-    if (email)
-      return "Anyone can visit, but visitors can optionally sign in with their email to be remembered.";
-    return "Anyone can visit, but visitors can optionally sign in with Google to be remembered.";
+    return "Anyone can visit your lobby without signing in.";
   }
 
   if (policy === "EMAIL_REQUIRED") {
@@ -240,8 +236,11 @@ export default function LobbyAccessPage() {
   // without a round-trip. The actual save still goes through the
   // form post.
   const [accessPolicy, setAccessPolicy] = useState(data.lobby.accessPolicy);
-  const [identityEmail, setIdentityEmail] = useState(data.lobby.identityEmail);
-  const [identityGoogle, setIdentityGoogle] = useState(data.lobby.identityGoogle);
+  // A PUBLIC lobby may still carry identity flags from before the fix that
+  // clears them on save; show them as off, which is how the lobby treats them.
+  const loadedPublic = data.lobby.accessPolicy === "PUBLIC";
+  const [identityEmail, setIdentityEmail] = useState(!loadedPublic && data.lobby.identityEmail);
+  const [identityGoogle, setIdentityGoogle] = useState(!loadedPublic && data.lobby.identityGoogle);
   const [passwordRequired, setPasswordRequired] = useState(data.lobby.passwordRequired);
   const [passwordValue] = useState(data.lobby.passwordValue);
   const [allowedDomainsText, setAllowedDomainsText] = useState(
@@ -300,7 +299,7 @@ export default function LobbyAccessPage() {
                       type="checkbox"
                       name="identityEmail"
                       checked={identityEmail || accessPolicy === "EMAIL_REQUIRED"}
-                      disabled={accessPolicy === "EMAIL_REQUIRED"}
+                      disabled={accessPolicy === "EMAIL_REQUIRED" || accessPolicy === "PUBLIC"}
                       onChange={(e) => setIdentityEmail(e.target.checked)}
                       className="mt-1 accent-[var(--color-accent)] cursor-pointer disabled:opacity-60"
                     />
@@ -316,8 +315,9 @@ export default function LobbyAccessPage() {
                       type="checkbox"
                       name="identityGoogle"
                       checked={identityGoogle}
+                      disabled={accessPolicy === "PUBLIC"}
                       onChange={(e) => setIdentityGoogle(e.target.checked)}
-                      className="mt-1 accent-[var(--color-accent)] cursor-pointer"
+                      className="mt-1 accent-[var(--color-accent)] cursor-pointer disabled:opacity-60"
                     />
                     <div>
                       <div className="text-sm font-medium">Sign in with Google</div>
@@ -385,9 +385,19 @@ export default function LobbyAccessPage() {
                           if (opt.value === "PASSWORD") {
                             setAccessPolicy("PUBLIC");
                             setPasswordRequired(true);
+                            // Password mode is PUBLIC + gate: no identity.
+                            setIdentityEmail(false);
+                            setIdentityGoogle(false);
                             return;
                           }
                           setAccessPolicy(opt.value);
+                          // Public means no sign-in. Clear the identity
+                          // methods so a previous "Email required" choice
+                          // doesn't linger (the server clears them too).
+                          if (opt.value === "PUBLIC") {
+                            setIdentityEmail(false);
+                            setIdentityGoogle(false);
+                          }
                           // Only the PASSWORD mode turns the gate on. Picking
                           // any other mode clears it, so "Public" really is
                           // public.

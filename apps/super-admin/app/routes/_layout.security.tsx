@@ -1,5 +1,6 @@
 import { useLoaderData, Form, Link } from "react-router";
 import type { Route } from "./+types/_layout.security";
+import { requireAdminSession } from "~/lib/auth.server";
 import { useState } from "react";
 
 /**
@@ -20,7 +21,6 @@ export function meta() {
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
-  const { getSession, requireAdminRole } = await import("@secretlobby/auth");
   const {
     getViolations,
     getBlockedIPs,
@@ -31,8 +31,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     LOCKOUT_FILTERS,
   } = await import("~/models/security/queries.server");
 
-  const { session } = await getSession(request);
-  requireAdminRole(session);
+  const session = await requireAdminSession(request);
 
   const url = new URL(request.url);
   const timeFilter = url.searchParams.get("time") || "24h";
@@ -71,7 +70,6 @@ export async function loader({ request }: Route.LoaderArgs) {
 }
 
 export async function action({ request }: Route.ActionArgs) {
-  const { getSession, requireAdminRole } = await import("@secretlobby/auth");
   const {
     unblockIP,
     clearViolations,
@@ -80,8 +78,7 @@ export async function action({ request }: Route.ActionArgs) {
     deleteViolation,
   } = await import("~/models/security/mutations.server");
 
-  const { session } = await getSession(request);
-  requireAdminRole(session);
+  const session = await requireAdminSession(request);
 
   const formData = await request.formData();
   const intent = formData.get("intent") as string;
@@ -707,7 +704,7 @@ function RecentViolationsTable({
   timeFilter: string;
   lockoutFilter: string;
   ipAddress: string | null;
-  lockoutFilters: any[];
+  lockoutFilters: readonly any[];
   uniqueIPs: string[];
 }) {
   const [searchTerm, setSearchTerm] = useState("");

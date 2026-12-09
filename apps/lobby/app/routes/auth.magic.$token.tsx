@@ -4,11 +4,14 @@
 //   - the "sign-in to <lobby>" email (PUBLIC + identityEmail)
 //   - the admin invitation email (INVITE_ONLY)
 //
-// Loader-only. We consume the token (single-use), look up the Lobby the
-// token was issued for (the URL only tells us the *account*, since the
-// magic-link URL doesn't carry a lobby slug), double-check the current
-// access policy, bind the session to the visitor's LobbyUser row, and
-// redirect to the right lobby path.
+// Loader-only. We peek at the token (without consuming it), look up the
+// Lobby the token was issued for (the URL only tells us the *account*,
+// since the magic-link URL doesn't carry a lobby slug), check the current
+// access policy, and only THEN consume the token (single-use, marks the
+// visitor ACTIVE), bind the session to the visitor's LobbyUser row, and
+// redirect to the right lobby path. Checking before consuming matters:
+// consuming stamps the row ACTIVE, which must never happen for a visitor
+// the policy refuses.
 //
 // Failure paths bounce back to the lobby's canonical URL (`/` for the
 // default lobby, `/<slug>` otherwise) with `?reason=<code>` — _index
@@ -19,6 +22,7 @@ import { redirect } from "react-router";
 import type { Route } from "./+types/auth.magic.$token";
 import { authenticateForLobby } from "@secretlobby/auth";
 import {
+  peekLobbyMagicLink,
   consumeLobbyMagicLink,
   checkLobbyAccess,
 } from "@secretlobby/auth/lobby-access";
@@ -39,14 +43,20 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     throw redirect("/");
   }
 
-  const result = await consumeLobbyMagicLink(token);
+  const result = await peekLobbyMagicLink(token);
   if (!result.ok) {
     // not_found covers both "never existed" and "already consumed" — we
     // collapse them so a forwarder can't tell whether the legit recipient
-    // clicked first. We don't know the lobby slug from a failed consume,
+    // clicked first. We don't know the lobby slug from a failed lookup,
     // so the visitor lands on the account's default lobby and can
-    // re-request from there if needed.
-    const reason = result.reason === "expired" ? "expired" : "used_or_invalid";
+    // re-request from there if needed. not_approved = the row is an access
+    // request still awaiting review, or one an admin denied.
+    const reason =
+      result.reason === "expired"
+        ? "expired"
+        : result.reason === "not_approved"
+          ? "not_authorized"
+          : "used_or_invalid";
     throw redirect(`/?reason=${reason}`);
   }
 
@@ -70,9 +80,9 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   // trying to go.
   const lobbyHome = lobby.isDefault ? "/" : `/${lobby.slug}`;
 
-  // Defense in depth: re-run the policy check on the consumed email.
-  // Guards against the admin tightening the policy between issue and
-  // click (e.g. removing a domain from the allowlist).
+  // Re-run the policy check before consuming. Guards against the admin
+  // tightening the policy between issue and click (e.g. removing a domain
+  // from the allowlist, or switching to request-access / invite-only).
   const allowed = await checkLobbyAccess(
     {
       id: lobby.id,
@@ -85,7 +95,18 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     throw redirect(`${lobbyHome}?reason=not_authorized`);
   }
 
-  return authenticateForLobby(request, lobby.id, lobbyHome, result.lobbyUser.id);
+  const consumed = await consumeLobbyMagicLink(token);
+  if (!consumed.ok) {
+    const reason =
+      consumed.reason === "expired"
+        ? "expired"
+        : consumed.reason === "not_approved"
+          ? "not_authorized"
+          : "used_or_invalid";
+    throw redirect(`${lobbyHome}?reason=${reason}`);
+  }
+
+  return authenticateForLobby(request, lobby.id, lobbyHome, consumed.lobbyUser.id);
 }
 
 // Route renders nothing — loader always throws a redirect.

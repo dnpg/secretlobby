@@ -1,5 +1,6 @@
 import { Form, useLoaderData, useActionData, useNavigation, useFetcher } from "react-router";
 import type { Route } from "./+types/_layout.staff._index";
+import { requireAdminSession } from "~/lib/auth.server";
 import { useState, useEffect, useRef } from "react";
 import type { StaffRole } from "@secretlobby/db";
 import { PASSWORD_REQUIREMENTS, checkPasswordRequirements } from "@secretlobby/auth/requirements";
@@ -63,9 +64,8 @@ function PasswordRequirementsList({ password }: { password: string }) {
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
-  const { getSession, requireUserAuth, isStaffOwner } = await import("@secretlobby/auth");
-  const { session } = await getSession(request);
-  requireUserAuth(session, "/login");
+  const { isStaffOwner } = await import("@secretlobby/auth");
+  const session = await requireAdminSession(request);
 
   const { prisma } = await import("@secretlobby/db");
   const url = new URL(request.url);
@@ -109,12 +109,11 @@ export async function loader({ request }: Route.LoaderArgs) {
 }
 
 export async function action({ request }: Route.ActionArgs) {
-  const { getSession, requireUserAuth, isStaffOwner } = await import("@secretlobby/auth");
+  const { isStaffOwner } = await import("@secretlobby/auth");
   const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { prisma } = await import("@secretlobby/db");
   const { addStaff, removeStaff, updateStaffRole } = await import("~/models/staff/mutations.server");
-  const { session } = await getSession(request);
-  requireUserAuth(session, "/login");
+  const session = await requireAdminSession(request);
   if (!isStaffOwner(session)) {
     return { error: "Forbidden" };
   }

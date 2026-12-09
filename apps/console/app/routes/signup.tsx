@@ -304,16 +304,13 @@ export async function loader({ request }: Route.LoaderArgs) {
 
 export async function action({ request }: Route.ActionArgs) {
   // Server-only imports
-  const { createSessionResponse, createUser, addUserToAccount, getSession } = await import("@secretlobby/auth");
+  const { createSessionResponse, createUser, getSession, provisionAccountWithDefaultLobby, runSignupTransaction } = await import("@secretlobby/auth");
   const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { checkRateLimit, createRateLimitResponse, RATE_LIMIT_CONFIGS, resetRateLimit } = await import("@secretlobby/auth/rate-limit");
   const { getUserByEmail } = await import("~/models/queries/user.server");
-  const { getAccountBySlug } = await import("~/models/queries/account.server");
   const { getValidInvitationByCode, getSystemSettings } = await import("~/models/queries/invitation.server");
-  const { createAccount, updateAccountDefaultLobby } = await import("~/models/mutations/account.server");
-  const { createLobby } = await import("~/models/mutations/lobby.server");
   const { createLogger, formatError } = await import("@secretlobby/logger/server");
-  const { prisma, InvitationStatus, createAdminNotification } = await import("@secretlobby/db");
+  const { InvitationStatus, createAdminNotification } = await import("@secretlobby/db");
 
   const logger = createLogger({ service: "console:signup" });
 
@@ -356,33 +353,6 @@ export async function action({ request }: Route.ActionArgs) {
   const rateLimitResult = await checkRateLimit(request, RATE_LIMIT_CONFIGS.SIGNUP);
   if (!rateLimitResult.allowed) {
     return createRateLimitResponse(rateLimitResult);
-  }
-
-  // Helper function to generate a unique slug from account name
-  async function generateUniqueSlug(name: string): Promise<string> {
-    // Convert to slug format: lowercase, replace spaces with hyphens, remove special chars
-    let baseSlug = name
-      .toLowerCase()
-      .replace(/[^a-z0-9\s-]/g, "")
-      .replace(/\s+/g, "-")
-      .replace(/-+/g, "-")
-      .trim();
-
-    // Ensure it starts with a letter
-    if (!/^[a-z]/.test(baseSlug)) {
-      baseSlug = `account-${baseSlug}`;
-    }
-
-    // Check if slug exists
-    let slug = baseSlug;
-    let counter = 1;
-
-    while (await getAccountBySlug(slug)) {
-      slug = `${baseSlug}-${counter}`;
-      counter++;
-    }
-
-    return slug;
   }
 
   const name = formData.get("name");
@@ -444,60 +414,51 @@ export async function action({ request }: Route.ActionArgs) {
   }
 
   try {
-    // Create user
-    const user = await createUser(email, password, name);
+    // User, account, default lobby and invitation bookkeeping commit together,
+    // so a failure part-way (e.g. a slug collision) leaves no orphan user row
+    // that would make the retry fail with "account already exists". The
+    // account and its default lobby share one globally unique subdomain slug
+    // (see @secretlobby/db findAvailableSubdomain).
+    const { user, account } = await runSignupTransaction(async (tx) => {
+      const user = await createUser(email, password, { name, db: tx });
 
-    // Generate unique slug for account
-    const slug = await generateUniqueSlug(accountName);
-
-    // Create account
-    const account = await createAccount({
-      name: accountName,
-      slug,
-      subscriptionTier: "FREE",
-    });
-
-    // Link user to account as OWNER
-    await addUserToAccount(user.id, account.id, "OWNER");
-
-    // Create default lobby for the account
-    const defaultLobby = await createLobby({
-      accountId: account.id,
-      name: "Main Lobby",
-      slug: "main",
-      title: accountName,
-      description: `Welcome to ${accountName}`,
-      isDefault: true,
-      isPublished: false,
-    });
-
-    // Update account with default lobby reference
-    await updateAccountDefaultLobby(account.id, defaultLobby.id);
-
-    // Mark invitation as used if present
-    if (invitation) {
-      await prisma.invitation.update({
-        where: { id: invitation.id },
-        data: {
-          status: InvitationStatus.USED,
-          usedAt: new Date(),
-        },
+      const { account } = await provisionAccountWithDefaultLobby(tx, {
+        userId: user.id,
+        accountName,
       });
 
+      if (invitation) {
+        await tx.invitation.update({
+          where: { id: invitation.id },
+          data: {
+            status: InvitationStatus.USED,
+            usedAt: new Date(),
+          },
+        });
+
+        // Update interested person if linked
+        if (invitation.interestedPersonId) {
+          await tx.interestedPerson.update({
+            where: { id: invitation.interestedPersonId },
+            data: { convertedAt: new Date() },
+          });
+        }
+      }
+
+      return { user, account };
+    });
+
+    if (invitation) {
+      // Post-commit side effect: the account already exists, so a failure here
+      // must not surface as a failed signup.
       await createAdminNotification({
         type: "INVITATION_ACCEPTED",
         title: "Invitation accepted",
         message: invitation.email,
         data: { invitationId: invitation.id },
-      });
-
-      // Update interested person if linked
-      if (invitation.interestedPersonId) {
-        await prisma.interestedPerson.update({
-          where: { id: invitation.interestedPersonId },
-          data: { convertedAt: new Date() },
-        });
-      }
+      }).catch((error: unknown) =>
+        logger.error({ error: formatError(error) }, "Failed to create invitation notification"),
+      );
 
       logger.info({ email, invitationId: invitation.id }, "Invitation used for signup");
     }

@@ -1,5 +1,6 @@
 import { useLoaderData, Form, useActionData, useNavigation } from "react-router";
 import type { Route } from "./+types/_layout.invitations";
+import { requireAdminSession } from "~/lib/auth.server";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -8,13 +9,11 @@ export function meta() {
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
-  const { getSession, requireAdminRole } = await import("@secretlobby/auth");
   const { getInvitationsWithPagination, getInvitationStats } = await import(
     "~/models/invitations/queries.server"
   );
 
-  const { session } = await getSession(request);
-  requireAdminRole(session);
+  const session = await requireAdminSession(request);
 
   const url = new URL(request.url);
   const filter = (url.searchParams.get("filter") || "all") as "all" | "pending" | "used" | "expired" | "revoked";
@@ -41,14 +40,12 @@ export async function loader({ request }: Route.LoaderArgs) {
 }
 
 export async function action({ request }: Route.ActionArgs) {
-  const { getSession, requireAdminRole } = await import("@secretlobby/auth");
   const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { createInvitation, resendInvitation, revokeInvitation } = await import(
     "~/models/invitations/mutations.server"
   );
 
-  const { session } = await getSession(request);
-  requireAdminRole(session);
+  const session = await requireAdminSession(request);
   await csrfProtect(request);
 
   const formData = await request.formData();

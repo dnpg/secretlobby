@@ -1,6 +1,7 @@
 import { redirect } from "react-router";
 import type { Route } from "./+types/_layout.staff.search-users";
-import { getSession, requireUserAuth, isStaffOwner } from "@secretlobby/auth";
+import { requireAdminSession } from "~/lib/auth.server";
+import { isStaffOwner } from "@secretlobby/auth";
 import { prisma } from "@secretlobby/db";
 
 const SEARCH_LIMIT = 20;
@@ -10,8 +11,7 @@ const SEARCH_LIMIT = 20;
  * Used by the assign-staff combobox; supports thousands of users via server-side search.
  */
 export async function loader({ request }: Route.LoaderArgs) {
-  const { session } = await getSession(request);
-  requireUserAuth(session, "/login");
+  const session = await requireAdminSession(request);
   if (!isStaffOwner(session)) {
     throw redirect("/login");
   }

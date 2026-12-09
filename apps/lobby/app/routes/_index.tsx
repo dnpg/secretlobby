@@ -5,6 +5,7 @@ import { resolveTenant, isLocalhost, getPreviewCookieHeader } from "~/lib/subdom
 import { prisma } from "@secretlobby/db";
 import { getSession, createSessionResponse, authenticateForLobby, isAuthenticatedForLobby } from "@secretlobby/auth";
 import { verifyLobbyPassword } from "@secretlobby/auth/lobby-password";
+import { effectiveLobbyIdentity, lobbyRequiresSignIn } from "@secretlobby/auth/lobby-access";
 import {
   getSiteContent,
   getSitePassword,
@@ -713,9 +714,13 @@ export async function loader({ request }: Route.LoaderArgs) {
   // consume / Google finish) redirect back to this URL with
   // `?reason=<code>`; we surface the matching banner via
   // `resolveLoginReasonMessage`.
-  const needsLogin =
-    !isAuthenticated &&
-    (lobby.accessPolicy === "EMAIL_REQUIRED" || lobby.passwordRequired || lobby.identityEmail || lobby.identityGoogle);
+  //
+  // Identity flags only count for non-PUBLIC policies (see
+  // effectiveLobbyIdentity): a lobby switched from "Email required" back to
+  // "Public" can still carry a stale `identityEmail = true`, and that must
+  // not put an email wall in front of a public lobby.
+  const identity = effectiveLobbyIdentity(lobby);
+  const needsLogin = !isAuthenticated && lobbyRequiresSignIn(lobby);
   // Backwards-compat name — preserved because downstream loader logic
   // gates on it ("don't fetch tracks when on the login screen").
   const needsPassword = needsLogin;
@@ -1213,7 +1218,7 @@ export async function loader({ request }: Route.LoaderArgs) {
         id: lobby.id,
         slug: lobby.slug,
         isDefault: lobby.isDefault,
-        identityGoogle: lobby.identityGoogle,
+        identityGoogle: identity.identityGoogle,
       })
     : null;
 
@@ -1227,10 +1232,10 @@ export async function loader({ request }: Route.LoaderArgs) {
   // off, we omit accessMode so LoginPanel falls back to its legacy
   // password-only render — same behavior as before this refactor.
   const accessMode =
-    needsLogin && (lobby.identityEmail || lobby.identityGoogle || lobby.accessPolicy === "EMAIL_REQUIRED")
+    needsLogin && (identity.identityEmail || identity.identityGoogle)
       ? {
-          identityEmail: lobby.identityEmail || lobby.accessPolicy === "EMAIL_REQUIRED",
-          identityGoogle: lobby.identityGoogle,
+          identityEmail: identity.identityEmail,
+          identityGoogle: identity.identityGoogle,
           passwordRequired: lobby.passwordRequired,
           googleSignInUrl,
           lobbySlug: lobby.slug,

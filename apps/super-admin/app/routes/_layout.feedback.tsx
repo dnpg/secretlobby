@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useLoaderData, useNavigate } from "react-router";
 import type { Route } from "./+types/_layout.feedback";
+import { requireAdminSession } from "~/lib/auth.server";
 import type { ColumnDef } from "@tanstack/react-table";
 import { DataTable, parsePositiveInt } from "@secretlobby/data-table";
 
@@ -9,13 +10,11 @@ export function meta() {
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
-  const { getSession, requireAdminRole } = await import("@secretlobby/auth");
   const { getFeedbackWithPagination, getFeedbackStats } = await import(
     "~/models/feedback/queries.server"
   );
 
-  const { session } = await getSession(request);
-  requireAdminRole(session);
+  const session = await requireAdminSession(request);
 
   const url = new URL(request.url);
   const status = (url.searchParams.get("status") || "ALL") as "ALL" | "PENDING" | "READ" | "ARCHIVED";

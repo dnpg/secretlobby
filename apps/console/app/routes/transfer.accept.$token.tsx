@@ -38,12 +38,17 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     status = "EXPIRED";
   }
 
-  const ownedAccounts = loggedIn && session.userId ? await listOwnedAccounts(session.userId) : [];
+  const { emailsMatch } = await import("~/lib/email-match");
+  const emailMatches = loggedIn && emailsMatch(session.userEmail, transfer.toEmail);
+  const ownedAccounts =
+    loggedIn && emailMatches && session.userId ? await listOwnedAccounts(session.userId) : [];
 
   return {
     status,
     csrfToken,
     loggedIn,
+    emailMatches,
+    currentUserEmail: session.userEmail ?? null,
     currentPath: `/transfer/accept/${token}`,
     ownedAccounts,
     transfer: {
@@ -72,8 +77,20 @@ export async function action({ request, params }: Route.ActionArgs) {
   if (!token) return { error: "Invalid transfer link" };
 
   const { session } = await getSession(request);
-  if (!session.userId) {
+  if (!session.userId || !session.userEmail) {
     return { error: "You must be logged in to respond to this transfer" };
+  }
+
+  // A forwarded link must not be usable by anyone but the recipient: both
+  // accepting and declining require the logged-in email to equal toEmail.
+  const { getLobbyTransferByToken } = await import("~/models/queries/lobby-transfer.server");
+  const { emailsMatch } = await import("~/lib/email-match");
+  const transfer = await getLobbyTransferByToken(token);
+  if (!transfer) return { error: "Transfer not found" };
+  if (!emailsMatch(session.userEmail, transfer.toEmail)) {
+    return {
+      error: `This transfer is for ${transfer.toEmail}. Log in with that email to respond to it.`,
+    };
   }
 
   const formData = await request.formData();
@@ -230,14 +247,30 @@ export default function TransferAcceptPage() {
         </div>
       )}
 
-      {data.loggedIn && data.ownedAccounts.length === 0 && (
+      {data.loggedIn && !data.emailMatches && (
+        <div className="text-center space-y-3">
+          <p className="text-sm text-gray-400">
+            You're logged in as <span className="text-white">{data.currentUserEmail}</span>, but
+            this transfer is for <span className="text-white">{transfer.toEmail}</span>. Log out
+            and sign in with that email to respond.
+          </p>
+          <a
+            href="/logout"
+            className="inline-block py-3 px-6 border border-gray-700 text-white font-medium rounded-lg hover:bg-white/5 transition cursor-pointer"
+          >
+            Log out
+          </a>
+        </div>
+      )}
+
+      {data.loggedIn && data.emailMatches && data.ownedAccounts.length === 0 && (
         <p className="text-sm text-gray-400 text-center">
           You need to be an OWNER of an account to accept a lobby transfer. Log in with an
           account you own, or ask someone to accept on your behalf.
         </p>
       )}
 
-      {data.loggedIn && data.ownedAccounts.length > 0 && !actionData?.success && (
+      {data.loggedIn && data.emailMatches && data.ownedAccounts.length > 0 && !actionData?.success && (
         <div className="space-y-4">
           <Form method="post" className="space-y-3">
             <input type="hidden" name="_csrf" value={data.csrfToken} />

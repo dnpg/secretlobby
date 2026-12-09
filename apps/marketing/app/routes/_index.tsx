@@ -1,37 +1,84 @@
-import { Form, useActionData, useNavigation, useLoaderData, redirect } from "react-router";
+import { Form, useActionData, useFetcher, useNavigation, useLoaderData, redirect } from "react-router";
 import type { Route } from "./+types/_index";
 import { useState, useRef, useEffect } from "react";
-import { getLocaleFromRequest, type Locale, locales, isValidLocale, defaultLocale } from "~/i18n";
+import { type Locale, locales, isValidLocale, defaultLocale } from "~/i18n";
 import { openCookiePreferences } from "~/components/CookieConsent";
+import { INSTAGRAM_URL, OG_IMAGE_PATH, SITE_NAME, pageMeta, siteUrlFromMatches } from "~/lib/seo";
 
-export function meta({ data }: Route.MetaArgs) {
+const localePath = (loc: Locale) => (loc === defaultLocale ? "/" : `/${loc}`);
+
+export function meta({ data, matches }: Route.MetaArgs) {
+  const siteUrl = siteUrlFromMatches(matches);
   const t = data?.t;
+  const locale = data?.locale ?? defaultLocale;
+  const title = t?.meta.title || "SecretLobby - Private Music Sharing for Artists";
+  const description = t?.meta.description || "Share unreleased music privately with record labels.";
+
+  const jsonLd = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Organization",
+        "@id": `${siteUrl}/#organization`,
+        name: SITE_NAME,
+        alternateName: "Secret Lobby",
+        url: `${siteUrl}/`,
+        logo: `${siteUrl}/secret-lobby-logo.svg`,
+        sameAs: [INSTAGRAM_URL],
+      },
+      {
+        "@type": "WebSite",
+        "@id": `${siteUrl}/#website`,
+        name: SITE_NAME,
+        url: `${siteUrl}/`,
+        inLanguage: locales,
+        publisher: { "@id": `${siteUrl}/#organization` },
+      },
+      {
+        "@type": "SoftwareApplication",
+        name: SITE_NAME,
+        url: `${siteUrl}${localePath(locale)}`,
+        applicationCategory: "MultimediaApplication",
+        operatingSystem: "Web",
+        description,
+        image: `${siteUrl}${OG_IMAGE_PATH}`,
+        inLanguage: locale,
+        publisher: { "@id": `${siteUrl}/#organization` },
+      },
+    ],
+  };
+
   return [
-    { title: t?.meta.title || "SecretLobby - Private Music Sharing for Artists" },
-    { name: "description", content: t?.meta.description || "Share your unreleased music privately with record labels." },
+    ...pageMeta({
+      siteUrl,
+      path: localePath(locale),
+      title,
+      description,
+      locale,
+      alternates: {
+        en: localePath("en"),
+        es: localePath("es"),
+        "x-default": localePath(defaultLocale),
+      },
+    }),
+    { "script:ld+json": jsonLd },
   ];
 }
 
-export async function loader({ request, params }: Route.LoaderArgs) {
+export async function loader({ params }: Route.LoaderArgs) {
   const { getTranslations } = await import("~/i18n");
 
   const consoleUrl = process.env.CONSOLE_URL || "//console.secretlobby.local";
 
-  // Check if locale is in URL params (e.g., /es)
+  // "/" is always English; other languages live under their prefix (/es).
+  let locale: Locale = defaultLocale;
   const urlLocale = params.locale;
-
-  let locale: Locale;
-
-  if (urlLocale) {
-    // URL has a locale param - validate it
-    if (!isValidLocale(urlLocale)) {
-      // Invalid locale - redirect to root
-      throw redirect("/");
-    }
+  if (urlLocale !== undefined) {
+    // The default locale has no prefix: /en is a duplicate of "/".
+    if (urlLocale === defaultLocale) throw redirect("/", 301);
+    // `:locale` catches every single-segment path, so anything else is a 404.
+    if (!isValidLocale(urlLocale)) throw new Response("Not Found", { status: 404 });
     locale = urlLocale;
-  } else {
-    // No locale in URL - detect from request (cookies, Accept-Language header)
-    locale = getLocaleFromRequest(request);
   }
 
   const t = getTranslations(locale);
@@ -44,9 +91,9 @@ export async function action({ request, params }: Route.ActionArgs) {
   const { checkRateLimit, RATE_LIMIT_CONFIGS, getClientIp } = await import("@secretlobby/auth/rate-limit");
   const { getTranslations } = await import("~/i18n");
 
-  // Get locale from URL params or request
   const urlLocale = params.locale;
-  const locale: Locale = urlLocale && isValidLocale(urlLocale) ? urlLocale : getLocaleFromRequest(request);
+  if (urlLocale !== undefined && !isValidLocale(urlLocale)) throw new Response("Not Found", { status: 404 });
+  const locale: Locale = urlLocale ?? defaultLocale;
   const t = getTranslations(locale);
 
   // Rate limiting
@@ -470,9 +517,8 @@ function LogoDistortionBackground() {
     const instExt = gl.getExtension("ANGLE_instanced_arrays");
 
     // Logo state - stored in typed arrays for GPU upload
-    // TWEAK: Number of logos (instanced rendering handles 1000+ easily, but
-    // past ~500 the field reads as texture rather than as individual marks)
-    const NUM_LOGOS = 480;
+    // TWEAK: Number of logos (instanced rendering handles 1000+ easily)
+    const NUM_LOGOS = 1000;
     const logoData = new Float32Array(NUM_LOGOS * 6); // x, y, size, rotation, depth, alpha
     const logoVelocity = new Float32Array(NUM_LOGOS * 3); // vx, vy, angularVel
     const logoMass = new Float32Array(NUM_LOGOS);
@@ -510,24 +556,17 @@ function LogoDistortionBackground() {
     logoVelocity.set(sortedVel);
     logoMass.set(sortedMass);
 
-    // Ambient drift so the field is alive before anyone touches it. Per-logo
-    // and depth-scaled (near logos move more) so it reads as parallax rather
-    // than a scrolling texture. Kept separate from logoVelocity, which the
-    // drag in updatePhysics would otherwise damp to zero.
-    const logoDrift = new Float32Array(NUM_LOGOS * 3); // dx, dy, dRotation per frame
-    for (let i = 0; i < NUM_LOGOS; i++) {
-      const depth = logoData[i * 6 + 4];
-      const angle = Math.random() * Math.PI * 2;
-      const speed = (0.00003 + Math.random() * 0.00005) * depth;
-      logoDrift[i * 3] = Math.cos(angle) * speed;
-      logoDrift[i * 3 + 1] = Math.sin(angle) * speed - 0.00002 * depth; // slight upward bias
-      logoDrift[i * 3 + 2] = (Math.random() - 0.5) * 0.002 * depth;
-    }
-
-    // Mouse tracking - balanced for performance and smoothness
+    // Mouse tracking - balanced for performance and smoothness.
+    // Listen on window (not the canvas) and map into canvas space: the hero
+    // text column, CTA row and the fixed header sit on top of the canvas and
+    // would otherwise swallow mousemove, killing the push/ripple under them.
     let lastTrailTime = 0;
     const handleMouseMove = (e: MouseEvent) => {
       const rect = canvas.getBoundingClientRect();
+      if (
+        e.clientX < rect.left || e.clientX > rect.right ||
+        e.clientY < rect.top || e.clientY > rect.bottom
+      ) return;
       const newX = (e.clientX - rect.left) / rect.width;
       const newY = (e.clientY - rect.top) / rect.height;
       const dx = newX - mouseRef.current.x;
@@ -553,7 +592,30 @@ function LogoDistortionBackground() {
       mouseRef.current.isMoving = true;
       mouseRef.current.lastMoveTime = now;
     };
-    canvas.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mousemove", handleMouseMove, { passive: true });
+
+    // Touch: ripple + push on touchend only, with a passive listener and no
+    // preventDefault, so a finger swipe still scrolls the page normally.
+    const handleTouchEnd = (e: TouchEvent) => {
+      const touch = e.changedTouches[0];
+      if (!touch) return;
+      const rect = canvas.getBoundingClientRect();
+      if (
+        touch.clientX < rect.left || touch.clientX > rect.right ||
+        touch.clientY < rect.top || touch.clientY > rect.bottom
+      ) return;
+      const x = (touch.clientX - rect.left) / rect.width;
+      const y = (touch.clientY - rect.top) / rect.height;
+      const now = performance.now();
+      rippleTrailRef.current.push({ x, y, time: now, strength: 1.0 });
+      if (rippleTrailRef.current.length > 16) rippleTrailRef.current.shift();
+      mouseRef.current.x = x;
+      mouseRef.current.y = y;
+      mouseRef.current.speed = 0;
+      mouseRef.current.isMoving = true;
+      mouseRef.current.lastMoveTime = now;
+    };
+    window.addEventListener("touchend", handleTouchEnd, { passive: true });
 
     // Balanced trail points for performance
     const MAX_TRAIL_POINTS = 16;
@@ -973,16 +1035,6 @@ function LogoDistortionBackground() {
           av = 0;
         }
 
-        // Ambient drift + wrap, so the field never thins out at an edge.
-        x += logoDrift[vidx];
-        y += logoDrift[vidx + 1];
-        logoData[idx + 3] += logoDrift[vidx + 2];
-        const WRAP_MARGIN = 0.06;
-        if (x < -WRAP_MARGIN) x += 1 + WRAP_MARGIN * 2;
-        else if (x > 1 + WRAP_MARGIN) x -= 1 + WRAP_MARGIN * 2;
-        if (y < -WRAP_MARGIN) y += 1 + WRAP_MARGIN * 2;
-        else if (y > 1 + WRAP_MARGIN) y -= 1 + WRAP_MARGIN * 2;
-
         logoData[idx] = x;
         logoData[idx + 1] = y;
         logoVelocity[vidx] = vx;
@@ -1120,7 +1172,8 @@ function LogoDistortionBackground() {
 
     return () => {
       cancelAnimationFrame(animationRef.current);
-      canvas.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("touchend", handleTouchEnd);
       gl.deleteProgram(logoProgram);
       gl.deleteProgram(waterProgram);
       gl.deleteBuffer(quadBuffer);
@@ -1149,21 +1202,23 @@ export default function MarketingHome() {
   const [showModal, setShowModal] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [langMenuOpen, setLangMenuOpen] = useState(false);
+  // Footer newsletter posts through its own fetcher so its result is shown
+  // next to the footer form (and doesn't leak into the modal's actionData).
+  const newsletter = useFetcher<typeof action>();
+  const homeHref = localePath(locale);
+
+  useEffect(() => {
+    if (!showModal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowModal(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showModal]);
 
   const languageNames: Record<Locale, string> = {
     en: "English",
     es: "Español",
-  };
-
-  const switchLocale = (newLocale: Locale) => {
-    // Navigate to the new locale URL
-    if (newLocale === defaultLocale) {
-      // Default locale uses root path
-      window.location.href = "/";
-    } else {
-      // Other locales use prefix
-      window.location.href = `/${newLocale}`;
-    }
   };
 
   return (
@@ -1173,8 +1228,8 @@ export default function MarketingHome() {
         <div className="max-w-6xl mx-auto bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl px-6 py-3 shadow-lg shadow-black/20">
           <nav className="flex justify-between items-center">
             {/* Logo */}
-            <a href="/" className="flex items-center gap-2 group">
-              <img src="/secret-lobby-logo.svg" alt="Secret Lobby" className="w-8 h-8" />
+            <a href={homeHref} className="flex items-center gap-2 group cursor-pointer">
+              <img src="/secret-lobby-logo.svg" alt="" className="w-8 h-8" />
               <span className="text-lg lowercase logo-text">secret lobby</span>
             </a>
 
@@ -1201,7 +1256,9 @@ export default function MarketingHome() {
               <div className="relative">
                 <button
                   onClick={() => setLangMenuOpen(!langMenuOpen)}
-                  className="flex items-center gap-1 text-sm text-gray-300 hover:text-white transition"
+                  aria-haspopup="true"
+                  aria-expanded={langMenuOpen}
+                  className="flex items-center gap-1 text-sm text-gray-300 hover:text-white transition cursor-pointer"
                 >
                   <GlobeIcon className="w-4 h-4" />
                   <span>{languageNames[locale as Locale]}</span>
@@ -1209,29 +1266,30 @@ export default function MarketingHome() {
                 {langMenuOpen && (
                   <div className="absolute top-full right-0 mt-2 bg-black/80 backdrop-blur-xl border border-white/10 rounded-xl py-1 min-w-[120px]">
                     {locales.map((loc) => (
-                      <button
+                      <a
                         key={loc}
-                        onClick={() => {
-                          switchLocale(loc);
-                          setLangMenuOpen(false);
-                        }}
-                        className={`w-full text-left px-4 py-2 text-sm hover:bg-gray-800 transition ${
+                        href={localePath(loc)}
+                        hrefLang={loc}
+                        lang={loc}
+                        aria-current={loc === locale ? "page" : undefined}
+                        onClick={() => setLangMenuOpen(false)}
+                        className={`block w-full text-left px-4 py-2 text-sm hover:bg-gray-800 transition cursor-pointer ${
                           loc === locale ? "text-[#ed1b2f]" : "text-gray-300"
                         }`}
                       >
                         {languageNames[loc]}
-                      </button>
+                      </a>
                     ))}
                   </div>
                 )}
               </div>
 
-              <a href={`${consoleUrl}/login`} className="text-sm text-gray-300 hover:text-white transition">
+              <a href={`${consoleUrl}/login`} className="text-sm text-gray-300 hover:text-white transition cursor-pointer">
                 {t.nav.signIn}
               </a>
               <button
                 onClick={() => setShowModal(true)}
-                className="bg-[#ed1b2f] hover:bg-[#d4192a] text-white px-4 py-2 rounded-lg text-sm font-medium transition"
+                className="bg-[#ed1b2f] hover:bg-[#d4192a] text-white px-4 py-2 rounded-lg text-sm font-medium transition cursor-pointer"
               >
                 {t.nav.getStarted}
               </button>
@@ -1239,8 +1297,10 @@ export default function MarketingHome() {
 
             {/* Mobile Menu Button */}
             <button
-              className="md:hidden text-gray-300"
+              className="md:hidden text-gray-300 cursor-pointer"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+              aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
+              aria-expanded={mobileMenuOpen}
             >
               <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 {mobileMenuOpen ? (
@@ -1274,27 +1334,30 @@ export default function MarketingHome() {
                 {/* Mobile Language Switcher */}
                 <div className="flex gap-2 pt-2 border-t border-white/10">
                   {locales.map((loc) => (
-                    <button
+                    <a
                       key={loc}
-                      onClick={() => switchLocale(loc)}
-                      className={`px-3 py-1 text-sm rounded transition ${
+                      href={localePath(loc)}
+                      hrefLang={loc}
+                      lang={loc}
+                      aria-current={loc === locale ? "page" : undefined}
+                      className={`px-3 py-1 text-sm rounded transition cursor-pointer ${
                         loc === locale
                           ? "bg-[#ed1b2f] text-white"
                           : "bg-gray-800 text-gray-300 hover:bg-gray-700"
                       }`}
                     >
                       {languageNames[loc]}
-                    </button>
+                    </a>
                   ))}
                 </div>
 
                 <div className="flex flex-col gap-2 pt-2">
-                  <a href={`${consoleUrl}/login`} className="text-sm text-gray-300 hover:text-white transition">
+                  <a href={`${consoleUrl}/login`} className="text-sm text-gray-300 hover:text-white transition cursor-pointer">
                     {t.nav.signIn}
                   </a>
                   <button
-                    onClick={() => setShowModal(true)}
-                    className="bg-[#ed1b2f] hover:bg-[#d4192a] text-white px-4 py-2 rounded-lg text-sm font-medium transition w-full"
+                    onClick={() => { setMobileMenuOpen(false); setShowModal(true); }}
+                    className="bg-[#ed1b2f] hover:bg-[#d4192a] text-white px-4 py-2 rounded-lg text-sm font-medium transition w-full cursor-pointer"
                   >
                     {t.nav.getStarted}
                   </button>
@@ -1447,7 +1510,7 @@ export default function MarketingHome() {
             <div className="flex flex-col sm:flex-row gap-4 justify-center mb-8">
               <button
                 onClick={() => setShowModal(true)}
-                className="bg-[#ed1b2f] hover:bg-[#d4192a] text-white px-8 py-3 rounded-lg font-semibold transition flex items-center justify-center gap-2"
+                className="bg-[#ed1b2f] hover:bg-[#d4192a] text-white px-8 py-3 rounded-lg font-semibold transition flex items-center justify-center gap-2 cursor-pointer"
               >
                 {t.cta.button}
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1492,8 +1555,8 @@ export default function MarketingHome() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8 mb-8">
             {/* Brand */}
             <div>
-              <a href="/" className="flex items-center gap-2 mb-4 w-fit group">
-                <img src="/secret-lobby-logo.svg" alt="Secret Lobby" className="w-8 h-8" />
+              <a href={homeHref} className="flex items-center gap-2 mb-4 w-fit group cursor-pointer">
+                <img src="/secret-lobby-logo.svg" alt="" className="w-8 h-8" />
                 <span className="text-lg lowercase logo-text">secret lobby</span>
               </a>
               <p className="text-gray-400 text-sm mb-4" style={{ textWrapStyle: "balance" } as React.CSSProperties}>
@@ -1502,13 +1565,13 @@ export default function MarketingHome() {
               {/* Social Icons */}
               <div className="flex gap-4">
                 <a
-                  href="https://instagram.com/secretlobbymusic"
+                  href={INSTAGRAM_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-gray-400 hover:text-white transition"
+                  className="text-gray-400 hover:text-white transition cursor-pointer"
                   aria-label="Follow us on Instagram"
                 >
-                  <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
+                  <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zm0-2.163c-3.259 0-3.667.014-4.947.072-4.358.2-6.78 2.618-6.98 6.98-.059 1.281-.073 1.689-.073 4.948 0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98 1.281.058 1.689.072 4.948.072 3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98-1.281-.059-1.69-.073-4.949-.073zm0 5.838c-3.403 0-6.162 2.759-6.162 6.162s2.759 6.163 6.162 6.163 6.162-2.759 6.162-6.163c0-3.403-2.759-6.162-6.162-6.162zm0 10.162c-2.209 0-4-1.79-4-4 0-2.209 1.791-4 4-4s4 1.791 4 4c0 2.21-1.791 4-4 4zm6.406-11.845c-.796 0-1.441.645-1.441 1.44s.645 1.44 1.441 1.44c.795 0 1.439-.645 1.439-1.44s-.644-1.44-1.439-1.44z"/>
                   </svg>
                 </a>
@@ -1517,26 +1580,38 @@ export default function MarketingHome() {
 
             {/* Newsletter */}
             <div>
-              <h4 className="font-semibold mb-4">{t.footer.newsletter}</h4>
+              <h2 className="font-semibold mb-4">{t.footer.newsletter}</h2>
               <p className="text-gray-400 text-sm mb-4" style={{ textWrapStyle: "balance" } as React.CSSProperties}>
                 {t.footer.newsletterText}
               </p>
-              <Form method="post" className="flex gap-2">
+              <newsletter.Form method="post" className="flex gap-2">
                 <input type="hidden" name="source" value="footer-newsletter" />
                 <input
                   type="email"
                   name="email"
+                  required
+                  autoComplete="email"
+                  aria-label={t.footer.newsletter}
                   placeholder={t.modal.placeholder}
-                  className="flex-1 px-3 py-2 bg-[#1a1a1a] border border-gray-700 rounded-lg text-sm text-white placeholder:text-gray-500 focus:outline-none focus:border-[#ed1b2f]"
+                  className="flex-1 min-w-0 px-3 py-2 bg-[#1a1a1a] border border-gray-700 rounded-lg text-sm text-white placeholder:text-gray-500 focus:outline-none focus:border-[#ed1b2f]"
                 />
                 <button
                   type="submit"
-                  disabled={isSubmitting}
-                  className="bg-[#ed1b2f] hover:bg-[#d4192a] text-white px-4 py-2 rounded-lg text-sm font-medium transition disabled:opacity-50"
+                  disabled={newsletter.state !== "idle"}
+                  aria-label={t.modal.button}
+                  className="bg-[#ed1b2f] hover:bg-[#d4192a] text-white px-4 py-2 rounded-lg text-sm font-medium transition disabled:opacity-50 cursor-pointer"
                 >
                   →
                 </button>
-              </Form>
+              </newsletter.Form>
+              {newsletter.data && (
+                <p
+                  role="status"
+                  className={`text-sm mt-2 ${newsletter.data.success ? "text-green-400" : "text-[#ed1b2f]"}`}
+                >
+                  {newsletter.data.success ? newsletter.data.message : newsletter.data.error}
+                </p>
+              )}
             </div>
           </div>
 
@@ -1546,11 +1621,11 @@ export default function MarketingHome() {
                   {t.footer.copyright}
                 </p>
                 <div className="flex gap-6 text-sm text-gray-400">
-                  <a href="/privacy" className="hover:text-white transition">{t.footer.privacy}</a>
-                  <a href="/terms" className="hover:text-white transition">{t.footer.terms}</a>
+                  <a href="/privacy" className="hover:text-white transition cursor-pointer">{t.footer.privacy}</a>
+                  <a href="/terms" className="hover:text-white transition cursor-pointer">{t.footer.terms}</a>
                   <button
                     onClick={openCookiePreferences}
-                    className="hover:text-white transition"
+                    className="hover:text-white transition cursor-pointer"
                   >
                     {t.footer.cookies}
                   </button>
@@ -1571,11 +1646,12 @@ export default function MarketingHome() {
           />
 
           {/* Modal Content */}
-          <div className="relative animated-border max-w-md w-full rounded-2xl" style={{ "--animation-delay": "-3s" } as React.CSSProperties}>
+          <div role="dialog" aria-modal="true" aria-labelledby="signup-modal-title" className="relative animated-border max-w-md w-full rounded-2xl" style={{ "--animation-delay": "-3s" } as React.CSSProperties}>
             <div className="animated-border-content p-8 pt-12 rounded-2xl relative">
               <button
                 onClick={() => setShowModal(false)}
-                className="absolute top-2 right-2 w-10 h-10 flex items-center justify-center text-gray-400 hover:text-white hover:bg-white/10 rounded-lg transition"
+                aria-label="Close"
+                className="absolute top-2 right-2 w-10 h-10 flex items-center justify-center text-gray-400 hover:text-white hover:bg-white/10 rounded-lg transition cursor-pointer"
               >
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -1584,7 +1660,7 @@ export default function MarketingHome() {
 
               <div className="text-center mb-6">
                 <img src="/secret-lobby-logo.svg" alt="Secret Lobby" className="w-16 h-16 mx-auto mb-4" />
-                <h3 className="text-2xl font-bold mb-2">{t.modal.title}</h3>
+                <h3 id="signup-modal-title" className="text-2xl font-bold mb-2">{t.modal.title}</h3>
                 <p className="text-gray-400 text-sm" style={{ textWrapStyle: "balance" } as React.CSSProperties}>
                   {t.modal.subtitle}
                 </p>
@@ -1602,6 +1678,8 @@ export default function MarketingHome() {
                     name="email"
                     placeholder={t.modal.placeholder}
                     required
+                    autoComplete="email"
+                    aria-label={t.modal.placeholder}
                     className="w-full px-4 py-3 bg-[#0a0a0a] border border-gray-700 rounded-lg text-white placeholder:text-gray-500 focus:outline-none focus:border-[#ed1b2f] mb-4"
                   />
                   {actionData?.error && (
@@ -1610,7 +1688,7 @@ export default function MarketingHome() {
                   <button
                     type="submit"
                     disabled={isSubmitting}
-                    className="w-full bg-[#ed1b2f] hover:bg-[#d4192a] text-white px-6 py-3 rounded-lg font-semibold transition disabled:opacity-50"
+                    className="w-full bg-[#ed1b2f] hover:bg-[#d4192a] text-white px-6 py-3 rounded-lg font-semibold transition disabled:opacity-50 cursor-pointer"
                   >
                     {isSubmitting ? t.modal.submitting : t.modal.button}
                   </button>

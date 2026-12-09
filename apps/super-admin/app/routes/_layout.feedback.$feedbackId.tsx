@@ -1,5 +1,6 @@
 import { useLoaderData, Form, useActionData, useNavigation, Link } from "react-router";
 import type { Route } from "./+types/_layout.feedback.$feedbackId";
+import { requireAdminSession } from "~/lib/auth.server";
 import { useEffect } from "react";
 import { toast } from "sonner";
 
@@ -8,13 +9,11 @@ export function meta({ data }: Route.MetaArgs) {
 }
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const { getSession, requireAdminRole } = await import("@secretlobby/auth");
   const { getFeedbackById } = await import("~/models/feedback/queries.server");
   const { getPublicUrl } = await import("@secretlobby/storage");
   const { redirect } = await import("react-router");
 
-  const { session } = await getSession(request);
-  requireAdminRole(session);
+  const session = await requireAdminSession(request);
 
   const { feedbackId } = params;
   if (!feedbackId) {
@@ -39,13 +38,11 @@ export async function loader({ request, params }: Route.LoaderArgs) {
 }
 
 export async function action({ request, params }: Route.ActionArgs) {
-  const { getSession, requireAdminRole } = await import("@secretlobby/auth");
   const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { updateFeedbackStatus, deleteFeedback } = await import("~/models/feedback/mutations.server");
   const { redirect } = await import("react-router");
 
-  const { session } = await getSession(request);
-  requireAdminRole(session);
+  const session = await requireAdminSession(request);
   await csrfProtect(request);
 
   const { feedbackId } = params;

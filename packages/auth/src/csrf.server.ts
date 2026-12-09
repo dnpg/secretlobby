@@ -23,19 +23,67 @@ function getCsrfSecret(): string {
 }
 
 /**
+ * Per-app CSRF binding (opt-in).
+ *
+ * By default every app (console, lobby, ...) signs tokens with the shared
+ * CSRF_SECRET / SESSION_SECRET over just the random value, so a token
+ * minted by one app validates in every other app on the same secret. An app
+ * that must not accept foreign tokens (super-admin) calls configureCsrf()
+ * once at startup: its tokens are then signed with its own secret over
+ * "<scope>\0<randomValue>", so tokens from the default-configured apps fail
+ * validation there, and its tokens fail in those apps. Apps that do not opt
+ * in keep the original token format and validation unchanged.
+ */
+export interface CsrfConfig {
+  /** Short app identifier mixed into the HMAC input, e.g. "super-admin". */
+  scope: string;
+  /** Returns the app's signing secret (>= 32 chars). Called lazily per token. */
+  getSecret: () => string;
+}
+
+const CSRF_SCOPE_PATTERN = /^[a-z0-9][a-z0-9:_-]*$/;
+
+let csrfConfig: CsrfConfig | null = null;
+
+/**
+ * Bind CSRF tokens generated and validated in this process to an app scope
+ * and an app-specific secret. See CsrfConfig.
+ */
+export function configureCsrf(config: CsrfConfig): void {
+  if (!config.scope || !CSRF_SCOPE_PATTERN.test(config.scope)) {
+    throw new Error(
+      `configureCsrf: scope must match ${CSRF_SCOPE_PATTERN} (got "${config.scope}")`,
+    );
+  }
+  if (typeof config.getSecret !== "function") {
+    throw new Error("configureCsrf: getSecret must be a function");
+  }
+  csrfConfig = config;
+}
+
+/** HMAC over the random value, using the per-app config when present. */
+function signCsrfValue(randomValue: string): string {
+  if (csrfConfig) {
+    const secret = csrfConfig.getSecret();
+    if (!secret || secret.length < 32) {
+      throw new Error(
+        `CSRF secret for scope "${csrfConfig.scope}" must be at least 32 characters long`,
+      );
+    }
+    return createHmac("sha256", secret)
+      .update(`csrf:v1:${csrfConfig.scope}\0${randomValue}`)
+      .digest("hex");
+  }
+  return createHmac("sha256", getCsrfSecret()).update(randomValue).digest("hex");
+}
+
+/**
  * Generate a CSRF token
  * Format: {randomValue}.{hmac}
  */
 export function generateCsrfToken(): string {
   const randomValue = randomBytes(CSRF_TOKEN_LENGTH).toString("hex");
-  const secret = getCsrfSecret();
-
-  // Create HMAC signature of the random value
-  const hmac = createHmac("sha256", secret)
-    .update(randomValue)
-    .digest("hex");
-
-  return `${randomValue}${CSRF_TOKEN_SEPARATOR}${hmac}`;
+  return `${randomValue}${CSRF_TOKEN_SEPARATOR}${signCsrfValue(randomValue)}`;
 }
 
 /**
@@ -64,12 +112,8 @@ export function validateCsrfToken(token: string | null | undefined): boolean {
   }
 
   try {
-    const secret = getCsrfSecret();
-
-    // Recompute HMAC
-    const expectedHmac = createHmac("sha256", secret)
-      .update(randomValue)
-      .digest("hex");
+    // Recompute HMAC (scoped + app secret when configureCsrf() was called)
+    const expectedHmac = signCsrfValue(randomValue);
 
     // Use timing-safe comparison to prevent timing attacks
     const expectedBuffer = Buffer.from(expectedHmac, "hex");

@@ -22,8 +22,13 @@ vi.mock("arctic", () => ({
   },
 }));
 
-// Mock Prisma
-vi.mock("@secretlobby/db", () => ({
+// subdomain.ts imports the Prisma singleton; stub it so no connection is made.
+vi.mock("../../../db/src/client.js", () => ({ prisma: {} }));
+
+// Mock Prisma (the slug helper is the real one, reading through the tx mock)
+vi.mock("@secretlobby/db", async (importOriginal) => ({
+  findAvailableSubdomain: (await importOriginal<typeof import("@secretlobby/db")>())
+    .findAvailableSubdomain,
   prisma: {
     user: {
       findUnique: vi.fn(),
@@ -48,11 +53,15 @@ function mockNewUserSignup(newUser: unknown) {
   const tx = {
     user: { create: vi.fn().mockResolvedValue(newUser) },
     account: {
-      create: vi.fn().mockResolvedValue({ id: "acct-1", slug: "new-user" }),
+      findMany: vi.fn().mockResolvedValue([]),
+      create: vi.fn(async ({ data }: { data: { slug: string } }) => ({ id: "acct-1", ...data })),
       update: vi.fn().mockResolvedValue({}),
     },
     accountUser: { create: vi.fn().mockResolvedValue({}) },
-    lobby: { create: vi.fn().mockResolvedValue({ id: "lobby-1" }) },
+    lobby: {
+      findMany: vi.fn().mockResolvedValue([]),
+      create: vi.fn().mockResolvedValue({ id: "lobby-1" }),
+    },
   };
   vi.mocked(prisma.$transaction).mockImplementation(
     (async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)) as never,
@@ -221,6 +230,24 @@ describe("Google OAuth Authentication", () => {
       expect(result).not.toBeNull();
       expect(result?.email).toBe("newuser@example.com");
       expect(result?.name).toBe("New User");
+    });
+
+    // Regression: the default lobby used to be created with slug "main", which
+    // collides on the global Lobby.slug index for every Google signup after
+    // the first. It must take the account's (globally unique) slug instead.
+    it("creates the default lobby on the account's unique slug, not 'main'", async () => {
+      const created = createMockUserWithAccounts({ email: "jane@example.com" });
+      const tx = mockNewUserSignup(created);
+      tx.lobby.findMany.mockResolvedValue([{ slug: "jane-doe" }]);
+
+      await authenticateWithGoogle({ sub: "g-1", email: "jane@example.com", name: "Jane Doe" });
+
+      expect(tx.account.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ slug: "jane-doe-2" }),
+      });
+      expect(tx.lobby.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ slug: "jane-doe-2", isDefault: true }),
+      });
     });
 
     it("should lowercase email address", async () => {

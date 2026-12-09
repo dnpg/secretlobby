@@ -49,9 +49,18 @@
   font-style: normal;
 }
 
-/* Set Roundo as primary font with Inter as fallback */
+/* Satoshi - self-hosted fallback for glyphs Roundo lacks (e.g. →) */
+@font-face {
+  font-family: 'Satoshi';
+  src: url('/fonts/satoshi/Satoshi-Variable.woff2') format('woff2');
+  font-weight: 300 900;
+  font-display: swap;
+  font-style: normal;
+}
+
+/* Roundo is the primary face; Satoshi covers missing glyphs */
 :root {
-  --font-sans: 'Roundo', 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: 'Roundo', 'Satoshi', ui-sans-serif, system-ui, sans-serif;
 }
 
 body {

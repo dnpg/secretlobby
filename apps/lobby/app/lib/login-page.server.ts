@@ -143,7 +143,7 @@ export async function handleMagicLinkRequest(
   const password = (formData.get("password") as string) || "";
 
   const email = normalizeEmail(emailRaw);
-  if (!isValidEmailShape(email)) {
+  if (emailRaw.length > ACCESS_REQUEST_LIMITS.email || !isValidEmailShape(email)) {
     return { magicLink: true, error: "Please enter a valid email address." };
   }
 
@@ -197,6 +197,33 @@ export async function handleMagicLinkRequest(
 // Access-request form (accessPolicy = REQUEST_ACCESS)
 // =============================================================================
 
+/** Server-side caps for the public access-request form. The form's
+ * maxLength attributes are advisory; these are what actually bound what
+ * gets stored and mailed to the lobby's admins. 254 is the RFC 5321 limit. */
+export const ACCESS_REQUEST_LIMITS = {
+  email: 254,
+  name: 100,
+  message: 500, // matches the textarea maxLength in routes/_index.tsx
+} as const;
+
+/** Parse + bound the access-request form fields. Returns an error message
+ * for an over-long email (it would never be a real address); name/message
+ * are truncated rather than rejected. */
+export function parseAccessRequestFields(
+  formData: FormData,
+): { ok: true; emailRaw: string; name: string; message: string } | { ok: false; error: string } {
+  const emailRaw = String(formData.get("email") ?? "").trim();
+  if (emailRaw.length > ACCESS_REQUEST_LIMITS.email) {
+    return { ok: false, error: "Please enter a valid email address." };
+  }
+  const name = String(formData.get("name") ?? "").trim().slice(0, ACCESS_REQUEST_LIMITS.name).trim();
+  const message = String(formData.get("message") ?? "")
+    .trim()
+    .slice(0, ACCESS_REQUEST_LIMITS.message)
+    .trim();
+  return { ok: true, emailRaw, name, message };
+}
+
 export type AccessRequestActionResult =
   | { requestAccess: true; success: true }
   | { requestAccess: true; error: string };
@@ -238,9 +265,11 @@ export async function handleAccessRequestSubmission(
     };
   }
 
-  const emailRaw = (formData.get("email") as string) || "";
-  const name = ((formData.get("name") as string) || "").trim();
-  const message = ((formData.get("message") as string) || "").trim();
+  const fields = parseAccessRequestFields(formData);
+  if (!fields.ok) {
+    return { requestAccess: true, error: fields.error };
+  }
+  const { emailRaw, name, message } = fields;
 
   const email = normalizeEmail(emailRaw);
   if (!isValidEmailShape(email)) {

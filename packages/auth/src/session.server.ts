@@ -1,6 +1,6 @@
 import { getIronSession, type SessionOptions } from "iron-session";
 import { getSessionSecret } from "./env.server.js";
-import { generateCsrfToken } from "./csrf.server.js";
+import { generateCsrfToken, validateCsrfToken } from "./csrf.server.js";
 
 export interface SessionData {
   // Legacy: lobby access (password-based) - single lobby
@@ -68,14 +68,64 @@ export interface SessionData {
   csrfToken?: string;
 }
 
+export const DEFAULT_SESSION_COOKIE_NAME = "secretlobby-session";
+
+export interface SessionCookieConfig {
+  /** Cookie name used by this process instead of `secretlobby-session`. */
+  cookieName: string;
+  /**
+   * Returns the iron-session password (>= 32 chars). Called on every
+   * session read/write so a missing secret fails the request (closed)
+   * instead of silently falling back to the shared SESSION_SECRET.
+   */
+  getPassword: () => string;
+}
+
+// Per-process override. Unset in console/lobby/etc. (they keep the shared
+// `secretlobby-session` cookie + SESSION_SECRET). The super-admin app sets
+// this at startup so its sessions are sealed with a different secret under
+// a different cookie name, and console/lobby cookies can never be read as
+// super-admin sessions (or vice versa).
+let sessionCookieConfig: SessionCookieConfig | null = null;
+
 /**
- * Gets session options with validated SESSION_SECRET
- * NOTE: This will throw an error if SESSION_SECRET is not set or invalid
+ * Override the session cookie name and secret for every session helper in
+ * this package (getSession, createSessionResponse, updateSession,
+ * destroySession, getCsrfToken, ...) for the current process. Intended to
+ * be called once at app startup by an app that must not share the default
+ * cookie (super-admin).
+ */
+export function configureSessionCookie(config: SessionCookieConfig): void {
+  if (!config.cookieName || config.cookieName === DEFAULT_SESSION_COOKIE_NAME) {
+    throw new Error(
+      `configureSessionCookie: cookieName must be set and differ from "${DEFAULT_SESSION_COOKIE_NAME}"`,
+    );
+  }
+  sessionCookieConfig = config;
+}
+
+/**
+ * Gets session options with validated SESSION_SECRET (or the configured
+ * per-app override, see configureSessionCookie)
+ * NOTE: This will throw an error if the secret is not set or invalid
  */
 function getSessionOptions(): SessionOptions {
+  let password: string;
+  let cookieName = DEFAULT_SESSION_COOKIE_NAME;
+  if (sessionCookieConfig) {
+    password = sessionCookieConfig.getPassword();
+    cookieName = sessionCookieConfig.cookieName;
+    if (!password || password.length < 32) {
+      throw new Error(
+        `Session secret for cookie "${cookieName}" must be at least 32 characters long.`,
+      );
+    }
+  } else {
+    password = getSessionSecret();
+  }
   return {
-    password: getSessionSecret(),
-    cookieName: "secretlobby-session",
+    password,
+    cookieName,
     cookieOptions: {
       secure: process.env.NODE_ENV === "production",
       httpOnly: true,
@@ -316,8 +366,10 @@ export function requireAdminRole(session: SessionData, redirectTo = "/login") {
 export async function getCsrfToken(request: Request): Promise<string> {
   const { session, response } = await getSession(request);
 
-  // Generate token if not already in session
-  if (!session.csrfToken) {
+  // Generate token if not already in session, or if the stored one no
+  // longer validates (e.g. minted before the app opted into a CSRF scope via
+  // configureCsrf, or under a rotated secret).
+  if (!session.csrfToken || !validateCsrfToken(session.csrfToken)) {
     session.csrfToken = generateCsrfToken();
     await session.save();
   }

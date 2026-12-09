@@ -1,5 +1,6 @@
 import { useLoaderData, Form, useActionData, useNavigation, Link } from "react-router";
 import type { Route } from "./+types/_layout.emails.elements.$key";
+import { requireAdminSession } from "~/lib/auth.server";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
@@ -8,11 +9,9 @@ export function meta({ params }: Route.MetaArgs) {
 }
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const { getSession, requireAdminRole } = await import("@secretlobby/auth");
   const { prisma } = await import("@secretlobby/db");
 
-  const { session } = await getSession(request);
-  requireAdminRole(session);
+  const session = await requireAdminSession(request);
 
   const key = params.key;
   if (!key) throw new Response("Not found", { status: 404 });
@@ -41,12 +40,10 @@ export async function loader({ request, params }: Route.LoaderArgs) {
 }
 
 export async function action({ request, params }: Route.ActionArgs) {
-  const { getSession, requireAdminRole } = await import("@secretlobby/auth");
   const { csrfProtect } = await import("@secretlobby/auth/csrf");
   const { prisma } = await import("@secretlobby/db");
 
-  const { session } = await getSession(request);
-  requireAdminRole(session);
+  const session = await requireAdminSession(request);
   await csrfProtect(request);
 
   const key = params.key;

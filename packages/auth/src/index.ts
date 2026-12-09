@@ -14,6 +14,9 @@ export {
   requireAccountAccess,
   requireAdminRole,
   getCsrfToken,
+  configureSessionCookie,
+  DEFAULT_SESSION_COOKIE_NAME,
+  type SessionCookieConfig,
   // Multi-lobby authentication
   logoutFromLobby,
   isAuthenticatedForLobby,
@@ -33,6 +36,15 @@ export {
   type AuthResult,
   type CreateUserOptions,
 } from "./password.server.js";
+
+// Signup provisioning: account + default lobby with a globally unique
+// subdomain slug, inside one transaction (shared by console signup and OAuth).
+export {
+  provisionAccountWithDefaultLobby,
+  runSignupTransaction,
+  isUniqueConstraintError,
+  type ProvisionAccountInput,
+} from "./account-provisioning.server.js";
 
 // Lobby password encryption at rest (separate concern from user-account
 // password hashing — lobby passwords are shared secrets, see the file

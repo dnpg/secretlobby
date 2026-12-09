@@ -98,18 +98,17 @@ export async function action({ request, params }: Route.ActionArgs) {
 
   try {
     await prisma.$transaction(async (tx) => {
-      // VIEWER, not EDITOR. resolveLobbyPermissions grants an account EDITOR
-      // with no LobbyTeamMember row canEditDesign + canManageContent on EVERY
-      // lobby in the account, so joining as EDITOR would turn an invite to one
-      // lobby into edit rights across all of them. The LobbyTeamMember row
-      // created below is what actually carries this person's permissions; the
-      // AccountUser row exists only so they belong to the account at all.
-      // `update: {}` leaves an existing OWNER/ADMIN/EDITOR untouched.
-      await tx.accountUser.upsert({
-        where: { accountId_userId: { accountId: invite.accountId, userId } },
-        create: { accountId: invite.accountId, userId, role: "VIEWER" },
-        update: {},
-      });
+      // Deliberately NO AccountUser row. An account-level role is account
+      // wide: resolveLobbyPermissions gives an account VIEWER canViewLobby on
+      // EVERY lobby in the account (EDITOR even more), so joining the account
+      // would turn an invite to one lobby into access to all of them — and
+      // login (accounts are unordered) could pick the inviting account as the
+      // session's current account. The LobbyTeamMember row below carries this person's
+      // permissions for the invited lobby; resolveLobbyPermissions and
+      // listVisibleLobbyIds both handle a team member with no AccountUser row
+      // (the cross-account case). Every signup path provisions the user's own
+      // account, so they still have somewhere to log in to. An existing
+      // OWNER/ADMIN/EDITOR/VIEWER membership is left untouched.
 
       const existingMember = await tx.lobbyTeamMember.findUnique({
         where: { lobbyId_userId: { lobbyId: invite.lobbyId, userId } },

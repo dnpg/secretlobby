@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { NavLink, Form, Outlet, useLoaderData, redirect, Link, useFetcher } from "react-router";
+import { NavLink, Form, Outlet, useLoaderData, Link, useFetcher } from "react-router";
 import type { Route } from "./+types/_layout";
-import { getSession, requireUserAuth, isAdmin, isStaffOwner } from "@secretlobby/auth";
+import { isStaffOwner } from "@secretlobby/auth";
+import { requireAdminSession, requireStaffMiddleware } from "~/lib/auth.server";
 import { ColorModeToggle, cn } from "@secretlobby/ui";
 import { getUnreadCount, getNotifications } from "~/models/notifications/queries.server";
 import { markAsRead, markAllAsRead } from "~/models/notifications/mutations.server";
@@ -150,18 +151,12 @@ const Icons = {
   ),
 };
 
+// Enforces a DB-verified staff session for this layout and every child
+// route, on document and single-fetch data requests alike.
+export const middleware: Route.MiddlewareFunction[] = [requireStaffMiddleware];
+
 export async function loader({ request }: Route.LoaderArgs) {
-  const { session } = await getSession(request);
-
-  try {
-    requireUserAuth(session, "/login");
-  } catch {
-    throw redirect("/login");
-  }
-
-  if (!isAdmin(session)) {
-    throw redirect("/login");
-  }
+  const session = await requireAdminSession(request);
 
   const cookieHeader = request.headers.get("Cookie") || "";
   const cookies = Object.fromEntries(
@@ -194,15 +189,7 @@ export async function loader({ request }: Route.LoaderArgs) {
 }
 
 export async function action({ request }: Route.ActionArgs) {
-  const { session } = await getSession(request);
-  try {
-    requireUserAuth(session, "/login");
-  } catch {
-    throw redirect("/login");
-  }
-  if (!isAdmin(session)) {
-    throw redirect("/login");
-  }
+  await requireAdminSession(request);
 
   const formData = await request.formData();
   const intent = formData.get("intent");
